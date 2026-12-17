@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+- Updates download at full speed. In 0.3 they took over a minute
+- The daily update check keeps working when FlynnTools stays open for days
+- Restart Reports opens the 3D view on the part that was named
+- The command palette finds iPhone models
+
 ## 0.3
 
 - Every iPhone from the 6 to the 18 Pro Max, with specifications, comparison and its own 3D teardown

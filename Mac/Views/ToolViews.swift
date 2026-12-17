@@ -25,6 +25,8 @@ struct ModelsView: View {
             Rectangle().fill(t.cLine).frame(width: 1)
             Scroller { detail.padding(24).frame(maxWidth: 900, alignment: .topLeading).frame(maxWidth: .infinity, alignment: .topLeading) }
         }
+        // The section test leaves the request alone when a button here is opening another page with it.
+        .onChange(of: app.wantedModel, initial: true) { if app.section == .models, let w = app.wantedModel { picked = w; q = ""; app.wantedModel = nil } }
     }
     private var detail: some View {
         let against = PhoneSpec.named(other)
@@ -89,7 +91,7 @@ struct JailbreakView: View {
                     Text("\(list.count) public jailbreak\(list.count == 1 ? "" : "s") support\(list.count == 1 ? "s" : "") the \(spec.name) on iOS \(system).").font(t.font(17, .semibold)).foregroundStyle(t.cText)
                 case .none(let newest):
                     Text("No public jailbreak supports the \(spec.name) on iOS \(system).").font(t.font(17, .semibold)).foregroundStyle(t.cText)
-                    Text((newest.map { "The newest iOS version with one for this model is \($0). " } ?? "None has ever been released for this model. ") + "Any site that claims otherwise is a scam. Apple normally lets you install only its newest versions, so going back is rarely possible.").font(t.font(13)).foregroundStyle(t.cDim).fixedSize(horizontal: false, vertical: true)
+                    Text((newest.map { "The newest iOS version with one for this model is \($0). " } ?? "None has ever been released for this model. ") + "Be very wary of any site that claims to have one. Apple normally lets you install only its newest versions, so going back is rarely possible.").font(t.font(13)).foregroundStyle(t.cDim).fixedSize(horizontal: false, vertical: true)
                 }
                 Text("List collected from AppleDB on \(IOSRelease.collected). Newer tools or iOS versions may exist.").font(t.font(11.5)).foregroundStyle(t.cDim)
             }
@@ -155,7 +157,7 @@ struct PanicView: View {
                     HStack {
                         Text([p.date?.formatted(date: .abbreviated, time: .shortened), p.system.map { "iOS \($0)" }].compactMap { $0 }.joined(separator: ", ")).font(t.font(12)).foregroundStyle(t.cDim)
                         Spacer()
-                        if p.missing.contains(where: { Panic.place($0) != nil }) { Button("Show the parts in 3D") { app.go(.teardown) }.buttonStyle(FTButton()) }
+                        if let part = p.missing.compactMap({ Panic.place($0)?.component }).first { Button("Show the part in 3D") { app.wantedPart = part; app.go(.teardown) }.buttonStyle(FTButton()) }
                     }
                 }
             }

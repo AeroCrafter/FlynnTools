@@ -16,6 +16,8 @@ enum Audience: String, CaseIterable, Codable { case beginner = "Beginner", exper
     let lookups = LookupStore()
     /// Set by a button that opens another page on a certain model.
     var wantedModel: String?
+    /// A teardown part to open on, such as "battery".
+    var wantedPart: String?
     var section: Section = Section(rawValue: UserDefaults.standard.string(forKey: "section") ?? "") ?? .overview { didSet { UserDefaults.standard.set(section.rawValue, forKey: "section") } }
     var audience: Audience = Audience(rawValue: UserDefaults.standard.string(forKey: "audience") ?? "") ?? .beginner { didSet { UserDefaults.standard.set(audience.rawValue, forKey: "audience") } }
     var compact = UserDefaults.standard.bool(forKey: "compact") { didSet { UserDefaults.standard.set(compact, forKey: "compact") } }

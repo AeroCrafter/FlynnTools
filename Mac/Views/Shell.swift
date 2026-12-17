@@ -133,11 +133,12 @@ struct Palette: View {
         let a = Section.allCases.map { s in (s.title, "Open section", s.icon, { app.go(s) }) }
         let b = FlynnCommand.all.map { c in (c.name, c.syntax, c.icon, { app.go(.commands); app.pendingCommand = c.id }) }
         let c = Registry.checks.map { k in (k.name, "Check \(k.id)", "checkmark.circle", { app.focusCheck = k.id; app.run(k); app.go(.automated) }) }
-        return (a + b + c).filter { q.isEmpty || ($0.0 + " " + $0.1).localizedCaseInsensitiveContains(q) }
+        let d = PhoneSpec.all.map { m in (m.name, "Specifications and 3D model", "iphone", { app.wantedModel = m.name; app.go(.models) }) }
+        return (a + b + c + d).filter { q.isEmpty || ($0.0 + " " + $0.1).localizedCaseInsensitiveContains(q) }
     }
     var body: some View {
         VStack(spacing: 0) {
-            TextField("Search sections, commands and checks", text: $q).textFieldStyle(.plain).font(t.font(17)).foregroundStyle(t.cText).padding(16).focused($focus)
+            TextField("Search sections, commands, checks and iPhone models", text: $q).textFieldStyle(.plain).font(t.font(17)).foregroundStyle(t.cText).padding(16).focused($focus)
                 .onSubmit { if let h = hits.first { app.palette = false; h.3() } }
             Rectangle().fill(t.cLine).frame(height: 1)
             ScrollView {

@@ -2,7 +2,7 @@ import SwiftUI
 import SceneKit
 
 /// Drives the teardown through a full Expand and back, checks where the parts end up, and runs a scan on the connected iPhone.
-/// Other pages are not captured: off screen, SwiftUI draws them blank. Check those in the running app.
+/// Tests/Pages.swift draws the other pages.
 /// Usage: UISnapshots <output folder> [teardown]
 @main @MainActor enum UISnapshots {
     static var failures = 0
@@ -60,6 +60,11 @@ import SceneKit
                 stage.selected = nil; stage.toggleExpand(motion: 1); _ = run(7); expect(stage.expansion == 0, "Assemble closes the phone again")
                 stage.look(.back); _ = run(3); shot("teardown-back", settle: 0.3)
                 stage.toggleExpand(motion: 0); expect(stage.expansion == 1 && !stage.sweeping, "reduced motion skips the sweep")
+                app.section = .overview; spin(0.5); app.wantedModel = "iPhone 13 Pro"; app.wantedPart = "battery"; app.section = .teardown; spin(0.5)
+                var other = (find(host, SCNView.self) as? StageView.Surface)?.stage; let again = Date()
+                while other?.ready != true, Date().timeIntervalSince(again) < 120 { spin(0.2); other = (find(host, SCNView.self) as? StageView.Surface)?.stage }
+                expect(other?.shape.name == "iPhone 13 Pro" && other?.selected == "battery" && other?.expansion == 1, "another page can open a model on one part")
+                app.section = .overview; spin(0.5); app.section = .models; spin(0.5); app.wantedModel = "iPhone 8"; spin(0.5); expect(app.wantedModel == nil, "the models page takes a request while it is open")
             } else { expect(false, "teardown stage exists") }
         }
         let pages = Section.allCases.filter { $0 != .teardown && (only.isEmpty || only.contains($0.rawValue)) }

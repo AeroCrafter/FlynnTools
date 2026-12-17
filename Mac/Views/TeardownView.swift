@@ -54,6 +54,12 @@ import SceneKit
 
     init() { scene.rootNode.addChildNode(camera); key = scene.rootNode.childNode(withName: "Key light", recursively: false) }
 
+    private var wanted: String?
+    /// Opens the phone on one part, as soon as the model is ready.
+    func show(_ part: String) {
+        guard ready, parts.contains(where: { $0.id == part }) else { wanted = ready ? nil : part; return }
+        wanted = nil; setExpansion(1); selected = part
+    }
     func load() {
         let want = shape.name + finish.name
         guard built != want else { wake(); return }
@@ -74,7 +80,7 @@ import SceneKit
                 }
                 guard ok else { return }
             }
-            await MainActor.run { guard mine == self.generation else { return }; self.parts = list; self.ready = true; self.wake() }
+            await MainActor.run { guard mine == self.generation else { return }; self.parts = list; self.ready = true; if let p = self.wanted { self.show(p) }; self.wake() }
         }
     }
 
@@ -280,7 +286,7 @@ struct TeardownView: View {
             side.frame(width: 288)
         }
         .background { t.cBackground }      // the closure form stays out of the title bar area
-        .onAppear { if let w = app.wantedModel, let s = PhoneShape.all.first(where: { $0.name == w }) { app.wantedModel = nil; stage.picked = true; choose(s) } else if let s = PhoneShape.all.first(where: { $0.name == app.device.snap.spec?.name }) { if stage.shape.name != s.name, !stage.picked { choose(s) } }; paint(); stage.load() }
+        .onAppear { if let w = app.wantedModel, let s = PhoneShape.all.first(where: { $0.name == w }) { app.wantedModel = nil; stage.picked = true; choose(s) } else if let s = PhoneShape.all.first(where: { $0.name == app.device.snap.spec?.name }) { if stage.shape.name != s.name, !stage.picked { choose(s) } }; paint(); stage.load(); if let p = app.wantedPart { app.wantedPart = nil; stage.show(p) } }
         .onChange(of: t) { paint(); stage.wake() }
         .onChange(of: app.results.count) { stage.wake() }
     }

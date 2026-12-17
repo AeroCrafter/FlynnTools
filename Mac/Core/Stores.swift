@@ -11,8 +11,19 @@ import Observation
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     var busy: Bool { switch phase { case .checking, .downloading, .installing: true; default: false } }
 
-    /// Runs only if you turned the daily check on.
-    func start() { guard daily, checked.map({ Date.now.timeIntervalSince($0) > 86400 }) ?? true else { return }; Task { await check() } }
+    private var loop: Task<Void, Never>?
+    /// Looks every hour whether a day has passed, because the app can stay open for weeks. Asks GitHub only if you turned the daily check on.
+    func start() {
+        guard loop == nil else { return }
+        loop = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                if self.daily, self.checked.map({ Date.now.timeIntervalSince($0) > 86400 }) ?? true, [.idle, .current].contains(self.phase) || self.failed { await self.check() }
+                try? await Task.sleep(for: .seconds(3600))
+            }
+        }
+    }
+    private var failed: Bool { if case .failed = phase { true } else { false } }
 
     func check() async {
         guard !busy else { return }
@@ -34,15 +45,12 @@ import Observation
             let sum = String(decoding: try await Online.get(r.checksum, limit: 10_000), as: UTF8.self)
             var sig: String?; if let s = r.signature { sig = String(decoding: try await Online.get(s, limit: 10_000), as: UTF8.self) }
             let dmg = folder.appendingPathComponent("update.dmg")
-            let (bytes, resp) = try await Online.session.bytes(from: r.image)
+            let watch = TaskWatch(), total = Double(max(r.size, 1))
+            let ticker = Task { while !Task.isCancelled { if let t = watch.task { phase = .downloading(min(1, Double(t.countOfBytesReceived) / total)); if t.countOfBytesReceived > 300_000_000 { t.cancel() } }; try? await Task.sleep(for: .milliseconds(200)) } }
+            defer { ticker.cancel() }
+            let (file, resp) = try await Online.session.download(from: r.image, delegate: watch); ticker.cancel()
             guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw OnlineError(message: "The download did not start. Try again later.") }
-            FileManager.default.createFile(atPath: dmg.path, contents: nil); let out = try FileHandle(forWritingTo: dmg); defer { try? out.close() }
-            var block = Data(); block.reserveCapacity(1 << 18); var got = 0; let total = max(r.size, 1)
-            for try await b in bytes {
-                block.append(b)
-                if block.count >= 1 << 18 { try out.write(contentsOf: block); got += block.count; block.removeAll(keepingCapacity: true); phase = .downloading(min(1, Double(got) / Double(total))); guard got < 300_000_000 else { throw OnlineError(message: "The download is far larger than expected, so it was stopped.") } }
-            }
-            try out.write(contentsOf: block); try out.synchronize()
+            try FileManager.default.moveItem(at: file, to: dmg)
             phase = .installing
             let version = r.version
             try await Task.detached {
@@ -52,6 +60,13 @@ import Observation
             phase = .ready
         } catch { phase = .failed(error.localizedDescription) }
     }
+}
+
+/// Holds on to a running download so its progress can be shown.
+private final class TaskWatch: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let lock = NSLock(); private var held: URLSessionTask?
+    var task: URLSessionTask? { lock.withLock { held } }
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) { lock.withLock { held = task } }
 }
 
 /// Copies photos and videos to a folder. Uses its own helper, so live readings carry on during a long copy.

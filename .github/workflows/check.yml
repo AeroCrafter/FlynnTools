@@ -1,0 +1,20 @@
+name: Check
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests
+        run: ./Tools/test.sh
+      - name: Mac app and flynn command
+        run: ./Tools/build.sh && build/FlynnTools.app/Contents/Helpers/flynn help
+      - name: iPhone app
+        run: |
+          brew install xcodegen
+          xcodegen
+          xcodebuild -project FlynnTools.xcodeproj -scheme Companion -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO -quiet build

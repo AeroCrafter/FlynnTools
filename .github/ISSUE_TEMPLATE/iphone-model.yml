@@ -1,0 +1,27 @@
+name: iPhone model report
+description: Add an iPhone that FlynnTools has not been tested on
+labels: ["model report", "good first issue"]
+body:
+  - type: textarea
+    id: report
+    attributes:
+      label: Result of `flynn report`
+      render: text
+    validations: { required: true }
+  - type: input
+    id: model
+    attributes:
+      label: "Model name"
+      placeholder: "iPhone 16"
+    validations: { required: true }
+  - type: dropdown
+    id: battery
+    attributes:
+      label: "Has the battery been replaced?"
+      options: ["No", "Yes", "Not sure"]
+    validations: { required: true }
+  - type: textarea
+    id: odd
+    attributes:
+      label: "Did any check look wrong?"
+      description: "Please leave out serial numbers and the phone's name."

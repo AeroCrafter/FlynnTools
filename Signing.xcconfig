@@ -1,0 +1,3 @@
+// Put your own team in Signing.local.xcconfig, which Git ignores. See CONTRIBUTING.md.
+FT_COMPANION_ID = au.flynntools.companion
+#include? "Signing.local.xcconfig"

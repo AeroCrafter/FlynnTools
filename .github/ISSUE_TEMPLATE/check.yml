@@ -1,0 +1,14 @@
+name: Idea for a check
+description: Suggest something FlynnTools should test
+labels: ["new check"]
+body:
+  - type: textarea
+    id: fault
+    attributes:
+      label: "Which fault would it find?"
+    validations: { required: true }
+  - type: textarea
+    id: measure
+    attributes:
+      label: "How could it be measured?"
+      description: "A link to a source helps."

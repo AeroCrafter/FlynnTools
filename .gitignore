@@ -1,0 +1,8 @@
+.cache/
+.buildlock/
+build/
+.DS_Store
+*.xcuserstate
+xcuserdata/
+Signing.local.xcconfig
+FlynnTools.xcodeproj/

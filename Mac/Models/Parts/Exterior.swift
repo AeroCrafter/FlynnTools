@@ -170,9 +170,10 @@ struct PhoneShape {
         let inside = Mat.pbr(0x3A3C40, metal: 0.4, rough: 0.6)
         let sheet = SCNShape(path: Kit.squircle(w - 1.4, h - 1.4, r - 0.6), extrusionDepth: 0.8); sheet.chamferRadius = 0.32; sheet.materials = [glass, inside, glass, glass, glass]; let sh = SCNNode(geometry: sheet); sh.name = "Glass"; a.addChildNode(sh)
         if !glassBack { let line = Mat.pbr(0xC9CACB, metal: 0, rough: 0.6); for s: CGFloat in [-1, 1] { Kit.extrude(Kit.roundedRect(w - 3, 1.1, 0.4, cy: s * (h/2 - (small ? 6.5 : 16.5))), 0.04, line, z: 0.41, name: "Antenna line", in: a) } }
+        var top: CGFloat = 0.4          // outer face of whatever the lenses sit in
         func lens(_ x: CGFloat, _ y: CGFloat, _ r0: CGFloat, _ z: CGFloat) {
             let p = spot(x, y, a), ring = Mat.pbr(0x2E3033, metal: 1, rough: 0.2)
-            func up(_ v: CGFloat) -> CGFloat { max(z + v, 0.42 + v * 0.12) }       // never sinks below the back of a phone with a flush lens
+            func up(_ v: CGFloat) -> CGFloat { max(z + v, top + 0.02 + v * 0.12) }       // never sinks below that face, or its colour shows through
             _ = Kit.lathe([(r0 + 0.1, z), (r0, z + 0.9), (r0 - 0.18, z + 1.35), (r0 - 0.5, z + 1.5), (r0 - 0.95, z + 1.5), (r0 - 1.05, z + 1.4)], segments: 140, ring, name: "Lens ring", in: p)
             _ = Kit.lathe([(r0 - 1.05, up(1.36)), (r0 * 0.62, up(1.0)), (r0 * 0.6, up(0.6)), (r0 * 0.46, up(0.4)), (r0 * 0.44, up(0.1)), (0, up(0.05))], segments: 110, Mat.pbr(0x07080A, metal: 0.1, rough: 0.3, coat: 1), in: p)
             _ = Kit.lathe((0...18).map { i in let q = CGFloat(i)/18; return (r0 * 0.42 * q, up(0.62 - 0.28 * q * q)) }, segments: 90, Mat.glass(0x4C5FA8, alpha: 0.35), in: p)
@@ -189,8 +190,8 @@ struct PhoneShape {
         var z: CGFloat = 1.45
         switch cameras {
         case .corner: z = spec.hasFaceID ? 0.35 : -0.35; let x = c.x + lenses[0].r; mic(x + 2.6, c.y, 0.42); flash(x + (spec.hasFaceID ? 8 : 7), c.y, 0.4)
-        case .across: z = 0.1; Kit.extrude(Kit.roundedRect(27, 11.6, 5.75, cx: c.x, cy: c.y), 0.9, chamfer: 0.35, metal, z: 0.75, name: "Camera housing", in: a); mic(c.x + 15.6, c.y, 0.42); flash(c.x + 21, c.y, 0.4)
-        case .down: Kit.extrude(Kit.roundedRect(12.6, 30.6, 6.2, cx: c.x, cy: c.y), 1.2, chamfer: 0.45, shine, z: 0.7, name: "Camera housing", in: a); z = 0.75; flash(c.x, c.y, 1.25); mic(c.x, c.y - 3.9, 1.3)
+        case .across: z = 0.1; top = 1.2; Kit.extrude(Kit.roundedRect(27, 11.6, 5.75, cx: c.x, cy: c.y), 0.9, chamfer: 0.35, metal, z: 0.75, name: "Camera housing", in: a); mic(c.x + 15.6, c.y, 0.42); flash(c.x + 21, c.y, 0.4)
+        case .down: Kit.extrude(Kit.roundedRect(12.6, 30.6, 6.2, cx: c.x, cy: c.y), 1.2, chamfer: 0.45, shine, z: 0.7, name: "Camera housing", in: a); z = 0.75; top = 1.3; flash(c.x, c.y, 1.25); mic(c.x, c.y - 3.9, 1.3)
         case .square: box(30, 31.4, 9); flash(c.x + 7.6, c.y, 1.5); mic(c.x + 7.6, c.y - 8.4, 1.5)
         case .diagonal: box(32.5, 34, 9.5); flash(c.x + 7.6, c.y + 7.8, 1.5); mic(c.x - 7.4, c.y - 7.4, 1.5)
         case .triple: box(35.6, 36.6, 10); flash(c.x + 9, c.y + 11.6, 1.5); if spec.lidar { lidar(c.x + 9, c.y - 11.6, 1.45) }; mic(c.x + 0.4, c.y - 14.6, 1.5)

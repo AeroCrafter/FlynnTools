@@ -27,6 +27,8 @@ Check an iPhone properly before you buy it, keep it or repair it. FlynnTools rea
 | Reports | PDF, JSON and CSV without personal identifiers |
 | `flynn` | The same checks in Terminal, with JSON for your own tools |
 
+![Eight of the 47 models FlynnTools can draw, from the iPhone 6 to the iPhone 18 Pro Max](docs/images/models.jpg)
+
 ## Install
 
 You need a Mac with macOS 14 or later. It has only been tried on an Apple silicon Mac with macOS 26, so please report problems on others.

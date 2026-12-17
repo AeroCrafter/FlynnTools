@@ -6,3 +6,4 @@ build/
 xcuserdata/
 Signing.local.xcconfig
 FlynnTools.xcodeproj/
+__pycache__/

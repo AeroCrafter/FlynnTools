@@ -3,12 +3,13 @@ import asyncio, contextlib, datetime, importlib.util, io, json, pathlib, sys, te
 
 PHONE = "00008120-001122334455667E"
 VALUES = {"ProductType": "iPhone15,4", "ProductVersion": "27.2", "SerialNumber": "F2LXK0ABCD", "DeviceName": "Sam's iPhone",
-          "PhoneNumber": "+61 400 000 000", "InternationalMobileEquipmentIdentity": "350000000000000", "WiFiAddress": "aa:bb:cc:dd:ee:ff"}
+          "PhoneNumber": "+61 400 000 000", "InternationalMobileEquipmentIdentity": "350000000000000", "WiFiAddress": "aa:bb:cc:dd:ee:ff",
+          "UniqueChipID": 0x123456789abcde, "HardwareModel": "D37AP", "Image4Supported": True, "ApNonce": bytes.fromhex("0123456789")}
 POWER = []
 
 
 class Lockdown:
-    async def get_value(self, domain=None, key=None): return dict(VALUES)
+    async def get_value(self, domain=None, key=None): return VALUES.get(key) if key is not None else dict(VALUES)
     async def enter_recovery(self): POWER.append("enter_recovery")
     async def close(self): pass
     async def start_lockdown_service(self, name): raise InvalidServiceError(name)
@@ -180,6 +181,13 @@ class Helper(unittest.TestCase):
 
     def test_bad_input_gets_an_error_reply(self):
         self.assertFalse(ask("nope")[0]["ok"])
+
+    def test_signing_identifiers(self):
+        reply, _ = ask("signing")
+        self.assertEqual(reply["data"]["ecid"], "0x123456789abcde")
+        self.assertEqual(reply["data"]["board"], "D37AP")
+        self.assertEqual(reply["data"]["apNonce"], "0123456789")
+        self.assertTrue(reply["data"]["img4"])
 
     def test_panic_report_keeps_only_the_cause(self):
         body = json.dumps({"panicString": f"panic(cpu 0): userspace watchdog timeout: no successful checkins from thermalmonitord\nMissing sensor(s): PRS0 Mic1 \nUDID {PHONE} F2LXK0ABCD"})

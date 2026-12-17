@@ -62,6 +62,7 @@ struct SectionPage: View {
         case .panics: PanicView()
         case .log: LogView()
         case .jailbreak: JailbreakView()
+        case .blobs: BlobsView()
         case .commands: CommandView()
         case .automated: ScanView()
         case .manual: GuidedPage(title: "Manual Diagnostics", lead: "Guided checks that need your eyes, ears and hands. You decide the result and FlynnTools records it.", groups: nil)

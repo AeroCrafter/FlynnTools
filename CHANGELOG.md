@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4
+
+- SHSH Blobs, in Tools: saves genuine signing blobs from Apple for the versions it still signs, without downloading a whole firmware; finds blobs already on the Mac; and reveals the phone's signing identifiers only when asked
+- An honest downgrade check: it says plainly, per model, whether a downgrade is possible. For A12 and later the answer is no, and FlynnTools explains why rather than offering a button that cannot work
+
 ## 0.3.1
 
 - Updates download at full speed. In 0.3 they took over a minute

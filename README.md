@@ -16,6 +16,7 @@ Check an iPhone properly before you buy it, keep it or repair it. FlynnTools rea
 | 56 automatic checks | 32 from the Mac and 24 on the iPhone: battery, charging, storage, software, cameras, sound, Face ID, touch, sensors and radios |
 | iPhone Models | Every iPhone from the 6 to the 18 Pro Max, 47 in all, with Apple's specifications and a side by side comparison |
 | Teardown | A 3D drawing of each model that you can open and turn. Your phone's parts are marked by its test results |
+| SHSH Blobs | Saves real signing blobs for the versions Apple still signs, finds blobs already on the Mac, and says plainly whether a downgrade is possible |
 | Restart Reports | Reads why an iPhone restarted by itself and names the part to look at first |
 | Photo Rescue | Copies every photo and video in original quality, and carries on if the cable comes out |
 | Jailbreak | Lists the public jailbreaks for any model and iOS version, and looks for signs of one on a used phone |

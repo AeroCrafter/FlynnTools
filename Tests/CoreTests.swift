@@ -235,6 +235,29 @@ print("iOS versions and jailbreaks")
             expect(text >= 7 && dim >= 4.5, String(format: "%@ text %.1f:1, secondary %.1f:1", t.name, text, dim))
         }
         expect(Set(FTTheme.presets.map(\.id)).count == FTTheme.presets.count, "theme IDs are unique")
+        func spec(_ n: String) -> PhoneSpec { PhoneSpec.named(n)! }
+        print("Downgrade honesty")
+        let signed = [Online.Signed(version: "27.3", build: "24C69", signed: true), Online.Signed(version: "27.2.1", build: "24B156", signed: true)]
+        let modern = Downgrade.assess(spec("iPhone 15"), signed: signed, current: "27.2.1")
+        expect(!modern.canUseBlobs && modern.headline.contains("cannot be downgraded"), "A16 phone cannot be downgraded")
+        expect(modern.possible.contains { $0.contains("Update to the newest signed") }, "but a signed update is offered")
+        expect(Downgrade.generation("A17 Pro") == 17 && Downgrade.generation("A16") == 16, "chip generation parses")
+        let old = Downgrade.assess(spec("iPhone 7"), signed: [], current: "15.8")
+        expect(old.canUseBlobs, "an A10 phone is in the era where a downgrade could be possible")
+        print("SHSH blob parsing")
+        let bdir = FileManager.default.temporaryDirectory.appendingPathComponent("ft-blob-\(UUID())")
+        try FileManager.default.createDirectory(at: bdir, withIntermediateDirectories: true)
+        let blobFile = bdir.appendingPathComponent("123456789abcde_iPhone15,4_D37AP_27.2.1-24B156.shsh2")
+        try PropertyListSerialization.data(fromPropertyList: ["ApImg4Ticket": Data(repeating: 7, count: 100)], format: .xml, options: 0).write(to: blobFile)
+        try Data("not a blob".utf8).write(to: bdir.appendingPathComponent("notes.txt"))
+        try Data("{}".utf8).write(to: bdir.appendingPathComponent("random.shsh2"))
+        let blobs = BlobFile.scan([bdir])
+        expect(blobs.count == 1, "only real blob files are listed")
+        if let b = blobs.first {
+            expect(b.model == "iPhone15,4" && b.modelName == "iPhone 15" && b.version == "27.2.1" && b.build == "24B156", "the file name is read correctly")
+            expect(b.hasTicket && b.ecid == "0x123456789abcde", "the ticket and ECID are found")
+        }
+        try FileManager.default.removeItem(at: bdir)
         print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED"); exit(failures == 0 ? 0 : 1)
     }
 }

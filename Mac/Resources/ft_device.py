@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import json
 import re
+import struct
 import sys
 import time
 
@@ -469,6 +470,145 @@ async def cmd_exit_recovery(args):
     return {"accepted": "exit_recovery"}
 
 
+async def cmd_signing(args):
+    """The identifiers needed to save or match SHSH blobs. ECID is a device identifier, so the app
+    asks for this only when you press Reveal, and never stores or exports it on its own."""
+    ld = await S.connect(args.get("device"))
+    ecid = await ld.get_value(key="UniqueChipID")
+    try:
+        apnonce = await ld.get_value(key="ApNonce")
+    except Exception:
+        apnonce = None
+    return {
+        "ecid": ("0x%x" % ecid) if isinstance(ecid, int) else None,
+        "board": await ld.get_value(key="HardwareModel"),
+        "productType": await ld.get_value(key="ProductType"),
+        "version": await ld.get_value(key="ProductVersion"),
+        "apNonce": apnonce.hex() if isinstance(apnonce, (bytes, bytearray)) else None,
+        "img4": bool(await ld.get_value(key="Image4Supported")),
+    }
+
+
+def _zip64_fields(extra, want_offset, want_size):
+    """Read a central-directory entry's 64-bit size and local-header offset from its Zip64 extra field."""
+    i = 0
+    while i + 4 <= len(extra):
+        tag, size = struct.unpack("<HH", extra[i:i + 4])
+        body = extra[i + 4:i + 4 + size]
+        i += 4 + size
+        if tag == 0x0001:
+            vals, j = [], 0
+            for need in (want_size, want_size, want_offset):   # uncompressed, compressed, offset
+                if need and j + 8 <= len(body):
+                    vals.append(struct.unpack("<Q", body[j:j + 8])[0]); j += 8
+                else:
+                    vals.append(None)
+            return vals[1], vals[2]
+    return None, None
+
+
+def fetch_build_manifest(url):
+    """Download only BuildManifest.plist from a remote IPSW, by reading the zip index with range
+    requests. An IPSW is several gigabytes; this fetches well under a megabyte."""
+    import urllib.request
+
+    def grab(start, length):
+        req = urllib.request.Request(url, headers={"Range": "bytes=%d-%d" % (start, start + length - 1), "User-Agent": "FlynnTools"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.read()
+
+    head = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "FlynnTools"})
+    with urllib.request.urlopen(head, timeout=30) as r:
+        size = int(r.headers["Content-Length"])
+    base = max(0, size - 66000)
+    tail = grab(base, min(66000, size))
+    e = tail.rfind(b"PK\x05\x06")
+    if e < 0:
+        raise RuntimeError("The firmware file does not look like an IPSW.")
+    cd_size, cd_off = struct.unpack("<II", tail[e + 12:e + 20])
+    if cd_off == 0xFFFFFFFF or cd_size == 0xFFFFFFFF:        # Zip64: IPSWs are larger than 4 GB
+        loc = tail.rfind(b"PK\x06\x07")
+        z64 = struct.unpack("<Q", tail[loc + 8:loc + 16])[0]
+        rec = tail[z64 - base:z64 - base + 56] if z64 >= base else grab(z64, 56)
+        cd_size, cd_off = struct.unpack("<QQ", rec[40:56])
+    cd = grab(cd_off, cd_size)
+    i = 0
+    while i + 46 <= len(cd) and cd[i:i + 4] == b"PK\x01\x02":
+        comp, = struct.unpack("<H", cd[i + 10:i + 12])
+        csize, = struct.unpack("<I", cd[i + 20:i + 24])
+        nlen, elen, clen = struct.unpack("<HHH", cd[i + 28:i + 34])
+        lho, = struct.unpack("<I", cd[i + 42:i + 46])
+        name = cd[i + 46:i + 46 + nlen].decode("utf-8", "replace")
+        extra = cd[i + 46 + nlen:i + 46 + nlen + elen]
+        if name.rsplit("/", 1)[-1] == "BuildManifest.plist":
+            if lho == 0xFFFFFFFF or csize == 0xFFFFFFFF:
+                z64c, z64o = _zip64_fields(extra, lho == 0xFFFFFFFF, csize == 0xFFFFFFFF)
+                csize, lho = z64c or csize, z64o if z64o is not None else lho
+            local = grab(lho, 30)
+            lnlen, lelen = struct.unpack("<HH", local[26:30])
+            data = grab(lho + 30 + lnlen + lelen, csize)
+            import zlib
+            return zlib.decompress(data, -15) if comp == 8 else data
+        i += 46 + nlen + elen + clen
+    raise RuntimeError("BuildManifest.plist was not found in the firmware file.")
+
+
+async def cmd_blob_save(args):
+    """Ask Apple to sign the connected iPhone, for a version Apple still signs, and save the real
+    SHSH blob. Uses the phone's current nonce. Never changes anything on the phone."""
+    import os
+    import plistlib
+    url, to = str(args.get("url") or ""), str(args.get("to") or "")
+    if not url.startswith("https://") or not os.path.isabs(to) or ".." in to.split("/"):
+        raise Refused("A firmware link and a folder are needed.")
+    ld = await S.connect(args.get("device"))
+    pt = await ld.get_value(key="ProductType")
+    board = str(await ld.get_value(key="HardwareModel"))
+    ecid = await ld.get_value(key="UniqueChipID")
+    apnonce = await ld.get_value(key="ApNonce")
+    sepnonce = None
+    try:
+        sepnonce = await ld.get_value(key="SEPNonce")
+    except Exception:
+        pass
+    manifest = await asyncio.to_thread(fetch_build_manifest, url)
+
+    from pymobiledevice3.restore.device import Device
+    from pymobiledevice3.restore.recovery import Behavior, Recovery
+    from ipsw_parser.build_manifest import BuildManifest
+
+    class _RemoteIPSW:
+        def __init__(self, data): self.build_manifest = BuildManifest(self, data)
+
+    device = Device(lockdown=ld)
+    if isinstance(apnonce, (bytes, bytearray)):
+        device._ap_nonce, device._ap_nonce_loaded = bytes(apnonce), True
+    if isinstance(sepnonce, (bytes, bytearray)):
+        device._sep_nonce, device._sep_nonce_loaded = bytes(sepnonce), True
+    recovery = Recovery(_RemoteIPSW(manifest), device, behavior=Behavior.Erase)
+    version = recovery.build_identity["Info"].get("ProductVersion") or str(args.get("version") or "")
+    build = recovery.build_identity["Info"].get("BuildNumber") or str(args.get("build") or "")
+    tss = await recovery.get_tss_response()
+    if tss.ap_img4_ticket is None:
+        raise RuntimeError("Apple did not return a signing ticket, so this version is no longer signed.")
+
+    name = "%x_%s_%s_%s-%s.shsh2" % (ecid, pt, board, version, build)
+    target = os.path.join(to, name)
+    if os.path.exists(target):
+        raise Refused("A blob for that version is already saved in that folder.")
+    os.makedirs(to, exist_ok=True)
+    part = target + ".part"
+    try:
+        with open(part, "wb") as out:
+            out.write(plistlib.dumps(dict(tss)))
+        os.replace(part, target)
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+    return {"saved": target, "version": version, "build": build, "ticketBytes": len(tss.ap_img4_ticket),
+            "liveNonce": isinstance(apnonce, (bytes, bytearray))}
+
+
 COMMANDS = {name[4:]: fn for name, fn in list(globals().items()) if name.startswith("cmd_")}
 
 
@@ -482,7 +622,7 @@ async def handle(line):
         if fn is None:
             raise Refused("Unknown command.")
         args = req.get("args") or {}
-        retry = req.get("cmd") not in ("power", "exit_recovery")   # never repeat a disruptive action
+        retry = req.get("cmd") not in ("power", "exit_recovery")   # never repeat a change
         for attempt in range(2):
             try:
                 data = await asyncio.wait_for(fn(args), args.get("timeout", TIMEOUT))

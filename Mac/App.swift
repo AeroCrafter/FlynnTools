@@ -14,6 +14,7 @@ enum Audience: String, CaseIterable, Codable { case beginner = "Beginner", exper
     let log = LogStore()
     let chargers = ChargerStore()
     let lookups = LookupStore()
+    let blobs = BlobStore()
     /// Set by a button that opens another page on a certain model.
     var wantedModel: String?
     /// A teardown part to open on, such as "battery".

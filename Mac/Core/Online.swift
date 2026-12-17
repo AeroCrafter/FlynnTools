@@ -13,7 +13,7 @@ enum Online {
     }
     static let session: URLSession = { let c = URLSessionConfiguration.ephemeral; c.httpCookieStorage = nil; c.urlCache = nil; return URLSession(configuration: c) }()
 
-    struct Signed: Identifiable, Equatable { let version: String, build: String, signed: Bool; var id: String { build } }
+    struct Signed: Identifiable, Equatable { let version: String, build: String, signed: Bool; var url: String? = nil; var id: String { build } }
     /// Which iOS versions Apple still lets this model install. Sends only the model code.
     static func firmware(_ productType: String) async throws -> [Signed] {
         guard productType.range(of: #"^iPhone\d{1,2},\d{1,2}$"#, options: .regularExpression) != nil, let u = URL(string: "https://api.ipsw.me/v4/device/\(productType)?type=ipsw") else { throw OnlineError(message: "That is not an iPhone model code.") }
@@ -21,7 +21,7 @@ enum Online {
     }
     static func parseFirmware(_ d: Data) throws -> [Signed] {
         guard let list = try JSONDecoder().decode(JSON.self, from: d)["firmwares"]?.array else { throw OnlineError(message: "The list of iOS versions could not be read.") }
-        return list.compactMap { f in guard let v = f["version"]?.string, let b = f["buildid"]?.string else { return nil }; return Signed(version: v, build: b, signed: f["signed"]?.bool ?? false) }.sorted { Version($0.version) > Version($1.version) }
+        return list.compactMap { f in guard let v = f["version"]?.string, let b = f["buildid"]?.string else { return nil }; return Signed(version: v, build: b, signed: f["signed"]?.bool ?? false, url: f["url"]?.string) }.sorted { Version($0.version) > Version($1.version) }
     }
 }
 struct OnlineError: LocalizedError { let message: String; var errorDescription: String? { message } }

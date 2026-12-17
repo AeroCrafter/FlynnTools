@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 0.2
 
 - Recovery mode: a warning window, a confirmed way to exit, and advice to reinstall iOS after 3 failed attempts
 

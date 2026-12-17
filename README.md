@@ -16,6 +16,7 @@ Check an iPhone properly before you buy it, keep it or repair it. FlynnTools rea
 | 54 automatic checks | 30 from the Mac and 24 on the iPhone: battery, charging, storage, software, cameras, sound, Face ID, touch, sensors and radios |
 | Teardown | A 3D iPhone you can open and turn, with each part marked by its test results |
 | Repair Centre | Compares the phone before and after a repair |
+| Recovery mode | Warns you when an iPhone is stuck, tries to restart it, and says when iOS needs reinstalling |
 | Reports | PDF, JSON and CSV without personal identifiers |
 | `flynn` | The same checks in Terminal, with JSON for your own tools |
 
@@ -81,7 +82,9 @@ Add `--json` for other programs, as described in [docs/JSON.md](docs/JSON.md). T
 - iOS does not give a Mac the Wi-Fi, Bluetooth or mobile signal strength.
 - Battery health is an estimate. Apple's figure in Settings may differ.
 - It cannot judge rattles, small scratches or colour tint, and it cannot prove a part is genuine.
-- Restart, power off and recovery mode have never been tried on a real phone.
+- Restart and power off have never been tried on a real phone.
+- Entering and exiting recovery mode has been tried once, on an iPhone 15. The advice after failed attempts has only been tried with a simulated phone.
+- DFU mode is not detected on iPhone 14 Pro, iPhone 15 and later.
 - On iPhone Duo, the iPhone app tests only the screen it is open on.
 - The 3D parts are drawn from published photos and measurements. They are illustrations, not Apple's designs.
 

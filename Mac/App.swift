@@ -7,6 +7,7 @@ enum Audience: String, CaseIterable, Codable { case beginner = "Beginner", exper
     let themes = ThemeStore()
     let history = HistoryStore()
     let quick = QuickCheckStore()
+    let recovery = RecoveryStore()
     var section: Section = Section(rawValue: UserDefaults.standard.string(forKey: "section") ?? "") ?? .overview { didSet { UserDefaults.standard.set(section.rawValue, forKey: "section") } }
     var audience: Audience = Audience(rawValue: UserDefaults.standard.string(forKey: "audience") ?? "") ?? .beginner { didSet { UserDefaults.standard.set(audience.rawValue, forKey: "audience") } }
     var compact = UserDefaults.standard.bool(forKey: "compact") { didSet { UserDefaults.standard.set(compact, forKey: "compact") } }

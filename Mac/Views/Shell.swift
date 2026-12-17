@@ -78,6 +78,7 @@ struct DeviceStrip: View {
     var columnsHidden = false     // leaves room for the window buttons
     @Environment(AppModel.self) private var app
     @Environment(\.ft) private var t
+    @Environment(\.openWindow) private var open
     var body: some View {
         let s = app.device.snap, live = app.device.isConnected
         HStack(spacing: 18) {
@@ -96,6 +97,7 @@ struct DeviceStrip: View {
                 }
             }
             Spacer(minLength: 0)
+            if app.recovery.isActive { Button { open(id: "recovery") } label: { Label("Recovery mode", systemImage: "exclamationmark.triangle.fill").foregroundStyle(t.cWarn) }.buttonStyle(FTButton()) }
             if app.scanning { ProgressView().controlSize(.small); Text("Scanning").font(t.font(12)).foregroundStyle(t.cDim) }
             Button { Task { await app.device.refreshAll() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(FTButton()).help("Refresh readings (⌘R)").accessibilityLabel("Refresh readings")
             Button { app.palette = true } label: { Label("Commands", systemImage: "command") }.buttonStyle(FTButton()).help("Command palette (⌘K)")

@@ -99,6 +99,28 @@ import Foundation
         let duo = PhoneSpec.find("iPhone19,4")
         expect(QuickCheck.actions(duo).contains { $0.how.contains("finger on the side button") } && !GuidedStep.all(for: duo).contains { $0.title == "Home button" }, "iPhone Duo uses a fingerprint on the side button, and has no Home button")
         expect(HelperSetup.missingTools { _ in false }.count == 2 && HelperSetup.missingTools { $0 == "uv" } == ["uv tool install pymobiledevice3"], "setup shows only the missing steps")
+        print("Recovery mode")
+        do {
+            let t0 = Date(), p = RecoveryPhone(id: "a", mode: "recovery", model: "iPhone 15", matches: true)
+            func at(_ s: Double) -> Date { t0.addingTimeInterval(s) }
+            var r = RecoveryTracker()
+            r.see([], running: ["b"], now: at(0)); expect(r.phase == .none && !r.canExit, "a normal phone shows no warning")
+            r.see([p], running: [], now: at(1)); expect(r.phase == .found && r.canExit && !r.suggestReinstall, "recovery mode is noticed")
+            func attempt(_ s: Double) { r.began(running: [], now: at(s)); r.see([p], running: [], now: at(s + 2)); r.see([], running: [], now: at(s + 4)); r.see([p], running: [], now: at(s + 20)) }
+            r.began(running: [], now: at(10)); r.see([p], running: [], now: at(12)); expect(r.phase == .restarting, "a phone that has not restarted yet is not a failure")
+            r.see([], running: [], now: at(14)); r.see([p], running: [], now: at(30)); expect(r.phase == .returned && r.failures == 1, "coming back counts as one failure")
+            r.see([p], running: [], now: at(34)); expect(r.failures == 1, "the same failure is counted once")
+            attempt(40); expect(r.failures == 2 && !r.suggestReinstall, "2 failures do not suggest reinstalling")
+            attempt(80); expect(r.failures == 3 && r.suggestReinstall && r.canExit, "3 failures suggest reinstalling, and trying again is still allowed")
+            attempt(120); attempt(160); expect(r.failures == 5 && !r.canExit, "5 failures stop further attempts")
+            r.see([], running: [], now: at(200)); r.see([p], running: [], now: at(210)); expect(r.failures == 5, "unplugging does not reset the count")
+            r.see([p], running: [], now: at(90_000)); expect(r.failures == 0, "the count clears after a day")
+            r.began(running: [], now: at(90_010)); r.see([], running: [], now: at(90_014)); r.see([], running: ["b"], now: at(90_016)); expect(r.phase == .restarting, "another phone is not mistaken for this one")
+            r.see([], running: ["a"], now: at(90_040)); expect(r.phase == .out && r.failures == 0, "starting iOS is a success")
+            r.close(); r.see([p], running: [], now: at(90_100)); expect(r.phase == .returned && r.failures == 1, "falling back soon after starting counts as a failure")
+            r.began(running: [], now: at(90_200)); r.see([], running: [], now: at(90_204)); r.see([], running: [], now: at(90_400)); expect(r.phase == .lost && r.failures == 1, "a phone that vanishes is neither a success nor a failure")
+            var d = RecoveryTracker(); d.see([RecoveryPhone(id: "d", mode: "dfu", model: nil, matches: true)], running: [], now: t0); expect(!d.canExit && d.suggestReinstall, "DFU mode offers no restart")
+        }
         print("Graphs")
         let t0 = Date(timeIntervalSince1970: 0), mins = [0.0, 1, 2, 65, 66].map { (t0.addingTimeInterval($0 * 60), $0) }
         expect(Stretch.split(mins).map(\.count) == [3, 2], "an hour without readings is left as a gap")

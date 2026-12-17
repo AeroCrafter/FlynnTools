@@ -27,7 +27,9 @@ import Foundation
             case "battery": show(s, ["Battery", "Charging"])
             case "info": show(s, ["Identity", "Software", "Processor", "Storage", "Cellular"])
             default: report(s) }
-        } catch let e as BridgeError { fail("\(e.message)\n\(e.recovery)", 2) } catch { fail(error.localizedDescription, 2) }
+        } catch let e as BridgeError {
+            if e.kind == .noDevice, let p = try? await bridge.send("recovery", timeout: 15).data["phones"]?.array?.first { fail("\(p["model"]?.string ?? "A device") is in \(p["mode"]?.string == "dfu" ? "DFU" : "recovery") mode. Open FlynnTools for help getting it out.", 2) }
+            fail("\(e.message)\n\(e.recovery)", 2) } catch { fail(error.localizedDescription, 2) }
     }
 
     static func read(_ b: DeviceBridge, all: Bool) async throws -> Snapshot {

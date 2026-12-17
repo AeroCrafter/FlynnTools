@@ -26,11 +26,14 @@ import SwiftUI
                 }
             }
         }
+        Window("Recovery mode", id: "recovery") {
+            RecoveryWindow().environment(app).environment(\.ft, app.themes.current)
+        }
+        .windowResizability(.contentSize)
         MenuBarExtra {
             MenuStatus().environment(app)
         } label: {
-            Image(systemName: app.device.isConnected ? "iphone.gen3.radiowaves.left.and.right" : "iphone.gen3.slash")
-                .accessibilityLabel(app.device.isConnected ? "FlynnTools, iPhone connected" : "FlynnTools, no iPhone")
+            MenuIcon().environment(app)
         }
     }
 }
@@ -44,7 +47,8 @@ struct MenuStatus: View {
             Text("\(s.modelName ?? "iPhone") over \(app.device.transport ?? "unknown link")")
             if let p = s.percent { Text("Charge \(Int(p))%\(s.charging == true ? ", charging" : "")") }
             if let c = s.celsius { Text(String(format: "Battery %.1f °C", c)) }
-        } else { Text("No iPhone connected") }
+        } else if app.recovery.isActive { Text("\(app.recovery.tracker.phone?.model ?? "Device") in recovery mode"); Button("Show recovery options") { open(id: "recovery"); NSApp.activate() } }
+        else { Text("No iPhone connected") }
         Divider()
         Button("Open FlynnTools") { open(id: "main"); NSApp.activate() }
         Button("Quit") { NSApp.terminate(nil) }

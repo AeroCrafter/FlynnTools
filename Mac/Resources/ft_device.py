@@ -258,6 +258,64 @@ async def cmd_power(args):
     return {"accepted": action}
 
 
+def boot_mode(device):
+    """A phone in recovery or DFU mode, or None for any other USB device."""
+    from pymobiledevice3.irecv import APPLE_VENDOR_ID, DeviceInfo, Mode
+    from pymobiledevice3.irecv_devices import IRECV_DEVICES
+    mode = Mode.get_mode_from_value(device.idProduct) if device.idVendor == APPLE_VENDOR_ID else None
+    if mode is None:
+        return None
+    info = DeviceInfo.parse(device.serial_number or "")
+    known = next((d for d in IRECV_DEVICES if (d.board_id, d.chip_id) == (info.board_id, info.chip_id)), None)
+    if known and not known.product_type.startswith("iPhone"):
+        return None
+    # Since the A12 chip, a phone's normal ID is made of these two numbers, so it can be recognised after it restarts.
+    return {"id": fingerprint(f"{info.chip_id:08X}-{info.ecid:016X}"), "matches": info.chip_id >= 0x8020,
+            "mode": "recovery" if mode.is_recovery else "dfu", "model": known.display_name.split(" (")[0] if known else None}, info.ecid
+
+
+def scan_recovery():
+    from pymobiledevice3.usb import list_devices
+    found, devices = [], list_devices()
+    try:
+        for d in devices:
+            try:
+                hit = boot_mode(d)
+            except Exception:
+                continue            # still settling after a restart, or in use by Finder
+            if hit:
+                found.append(hit)
+    finally:
+        for d in devices:
+            d.close()
+    return found
+
+
+def leave_recovery(want):
+    from pymobiledevice3.irecv import IRecv
+    ecid = next((e for p, e in scan_recovery() if p["id"] == want and p["mode"] == "recovery"), None)
+    if ecid is None:
+        raise NoDevice("That iPhone is no longer in recovery mode.")
+    with IRecv(ecid=ecid, timeout=5, is_recovery=True) as phone:
+        phone.set_autoboot(True)
+        phone.reboot()
+
+
+async def cmd_recovery(args):
+    """Read-only. Also lists phones running iOS over USB, so the app can see one start normally."""
+    return {"phones": [p for p, _ in await asyncio.to_thread(scan_recovery)],
+            "running": [fingerprint(u) for u, t in (await S.devices()).items() if t == "USB"]}
+
+
+async def cmd_exit_recovery(args):
+    if args.get("confirmed") != "USER-CONFIRMED-exit_recovery":
+        raise Refused("This action needs explicit confirmation.")
+    if not args.get("device"):
+        raise Refused("Choose the exact iPhone before using a power action.")
+    await asyncio.to_thread(leave_recovery, args["device"])
+    return {"accepted": "exit_recovery"}
+
+
 COMMANDS = {name[4:]: fn for name, fn in list(globals().items()) if name.startswith("cmd_")}
 
 
@@ -271,7 +329,7 @@ async def handle(line):
         if fn is None:
             raise Refused("Unknown command.")
         args = req.get("args") or {}
-        retry = req.get("cmd") != "power"   # never repeat a disruptive action
+        retry = req.get("cmd") not in ("power", "exit_recovery")   # never repeat a disruptive action
         for attempt in range(2):
             try:
                 data = await asyncio.wait_for(fn(args), args.get("timeout", TIMEOUT))
@@ -283,7 +341,7 @@ async def handle(line):
                 if attempt == IDLE_RECONNECT or not retry:
                     raise
         reply = {"id": rid, "ok": True, "data": data}
-        if S.udid and req.get("cmd") != "list":
+        if S.udid and req.get("cmd") not in ("list", "recovery", "exit_recovery"):
             reply["device"] = fingerprint(S.udid)
     except Exception as e:
         kind = getattr(e, "kind", None) or type(e).__name__

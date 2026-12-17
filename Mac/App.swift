@@ -8,6 +8,14 @@ enum Audience: String, CaseIterable, Codable { case beginner = "Beginner", exper
     let history = HistoryStore()
     let quick = QuickCheckStore()
     let recovery = RecoveryStore()
+    let updates = UpdateStore()
+    let alerts = AlertStore()
+    let media = MediaStore()
+    let log = LogStore()
+    let chargers = ChargerStore()
+    let lookups = LookupStore()
+    /// Set by a button that opens another page on a certain model.
+    var wantedModel: String?
     var section: Section = Section(rawValue: UserDefaults.standard.string(forKey: "section") ?? "") ?? .overview { didSet { UserDefaults.standard.set(section.rawValue, forKey: "section") } }
     var audience: Audience = Audience(rawValue: UserDefaults.standard.string(forKey: "audience") ?? "") ?? .beginner { didSet { UserDefaults.standard.set(audience.rawValue, forKey: "audience") } }
     var compact = UserDefaults.standard.bool(forKey: "compact") { didSet { UserDefaults.standard.set(compact, forKey: "compact") } }
@@ -20,6 +28,21 @@ enum Audience: String, CaseIterable, Codable { case beginner = "Beginner", exper
     var pendingCommand: String?
     var reportID: UUID?
     var widgets: [String] = UserDefaults.standard.stringArray(forKey: "widgets") ?? ["battery", "charge", "concerns", "storage", "link", "identity"] { didSet { UserDefaults.standard.set(widgets, forKey: "widgets") } }
+
+    /// Runs a standard scan by itself when a week has passed since the last one for this phone.
+    var weekly = UserDefaults.standard.bool(forKey: "weekly") { didSet { UserDefaults.standard.set(weekly, forKey: "weekly") } }
+    private var weeklyTried: Date?
+    func reading() {
+        alerts.see(device)
+        guard weekly, !scanning, device.isConnected, device.snap.info != nil, Weekly.due(history.sessions, phone: device.snap.phone), weeklyTried.map({ Date.now.timeIntervalSince($0) > 3600 }) ?? true else { return }
+        weeklyTried = .now
+        let before = history.sessions.first { $0.snapshot.phone == device.snap.phone && $0.kind == .standard }
+        Task {
+            guard let s = await scan(.standard, title: "Weekly check") else { return }
+            let new = Weekly.new(s, before: before)
+            if !new.isEmpty { alerts.tell("weekly", "\(s.model): \(new.count) new concern\(new.count == 1 ? "" : "s")", new.map(\.name).joined(separator: ", ")) }
+        }
+    }
 
     func go(_ s: Section) { section = s; palette = false }
 

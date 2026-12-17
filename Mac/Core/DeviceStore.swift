@@ -30,6 +30,9 @@ struct Snapshot: Codable {
     var crashes: JSON?, crashTime: Date?
     /// What the FlynnTools iPhone app measured about this phone.
     var companion: JSON?, companionTime: Date?
+    /// Known jailbreak apps found, and whether the cable gives full file access.
+    var signs: JSON?
+    var backup: JSON?
     var pings: [Double] = []
 
     var spec: PhoneSpec? { PhoneSpec.find(info?["ProductType"]?.string) }
@@ -65,6 +68,11 @@ struct Snapshot: Codable {
     /// Polls every second while a guided cable test is running.
     var fast = false
     let bridge = DeviceBridge()
+    struct Phone: Identifiable, Equatable { let id: String, transport: String; var model: String?; var name: String { "\(model ?? "iPhone") over \(transport), \(id.prefix(4))" } }
+    private(set) var phones: [Phone] = []
+    private var wanted: String?
+    private var models: [String: String] = [:]
+    @ObservationIgnored var onReading: (() -> Void)?
     private var loop: Task<Void, Never>?
     private let sampleFile = FTPaths.support.appendingPathComponent("battery-history.jsonl")
     private var appsPhone: String?
@@ -88,22 +96,35 @@ struct Snapshot: Codable {
     func stop() { loop?.cancel(); loop = nil; Task { await bridge.stop() } }
 
     func refreshAll() async { await poll(full: true) }
+    /// Switches to another connected iPhone. Readings from the first one are cleared, never mixed.
+    func choose(_ id: String) { wanted = id; Task { await poll(full: true) } }
+    private func name(_ found: [JSON]) async {
+        var out: [Phone] = []
+        for f in found { guard let id = f["id"]?.string else { continue }
+            if found.count > 1, models[id] == nil, let p = try? await bridge.send("info", device: id).data["ProductType"]?.string { models[id] = PhoneSpec.find(p)?.name ?? p }
+            out.append(Phone(id: id, transport: f["transport"]?.string ?? "", model: models[id])) }
+        if out != phones { phones = out }
+    }
 
     private func poll(full: Bool) async {
+        defer { onReading?() }
         do {
             let found = try await bridge.send("list", timeout: 20).data["devices"]?.array ?? []
-            guard let pick = found.first(where: { $0["id"]?.string == snap.phone }) ?? found.first(where: { $0["transport"]?.string == "USB" }) ?? found.first,
+            await name(found)
+            guard let pick = found.first(where: { $0["id"]?.string == wanted }) ?? found.first(where: { $0["id"]?.string == snap.phone }) ?? found.first(where: { $0["transport"]?.string == "USB" }) ?? found.first,
                   let id = pick["id"]?.string else {
                 setLink(.away("No iPhone is reachable.")); return
             }
             let changed = id != snap.phone
             // Never mix readings from two phones.
-            if changed { snap = Snapshot(phone: id); apps = []; appsTime = nil; identity = nil; problems = [:] }
+            if changed { snap = Snapshot(phone: id); apps = []; appsTime = nil; earlierSizes = nil; identity = nil; problems = [:] }
             setLink(.connected(pick["transport"]?.string ?? "Unknown"))
             if full || changed || snap.info == nil {
                 await fetch("info", id) { self.snap.info = $0; self.snap.infoTime = .now }
                 await fetch("storage", id) { self.snap.storage = $0; self.snap.storageTime = .now }
                 await fetch("management", id) { self.snap.management = $0; self.snap.managementTime = .now }
+                await fetch("backup", id) { self.snap.backup = $0 }
+                await fetch("jailbreak_signs", id) { self.snap.signs = $0 }
                 await fetch("crashes", id) { self.snap.crashes = $0; self.snap.crashTime = .now }
             }
             if full || changed || fast { await fetch("companion", id) { self.snap.companion = $0; self.snap.companionTime = .now } }
@@ -129,8 +150,16 @@ struct Snapshot: Codable {
         do {
             let r = try await bridge.send("apps", device: id, timeout: 120)
             guard r.device == id, snap.phone == id else { return }
-            apps = r.data["apps"]?.array ?? []; appsTime = .now; problems["apps"] = nil
+            apps = r.data["apps"]?.array ?? []; appsTime = .now; problems["apps"] = nil; remember(id)
         } catch { problems["apps"] = error.localizedDescription }
+    }
+    /// Sizes from an earlier day, to show what grew.
+    private(set) var earlierSizes: AppSizes?
+    private func remember(_ id: String) {
+        let file = FTPaths.support.appendingPathComponent("app-sizes.json")
+        var all = (try? Data(contentsOf: file)).flatMap { try? Self.decoder.decode([String: [AppSizes]].self, from: $0) } ?? [:]
+        let r = AppSizes.add(.of(apps), to: all[id] ?? []); all[id] = r.kept; earlierSizes = r.previous
+        if let d = try? Self.encoder.encode(all) { try? d.write(to: file, options: .atomic) }
     }
     func revealIdentity() async {
         guard let id = snap.phone else { return }
@@ -205,7 +234,7 @@ extension Snapshot {
         add("Software", "Activation", i?["ActivationState"]?.string, "lockdown ActivationState", it, "Whether Apple has activated the phone.", "An unactivated phone cannot be used.", "Anything other than Activated after setup.", "Finish setup. If it asks for someone else's account, contact the seller.")
         add("Software", "Supervised", management?["supervised"]?.bool.map { $0 ? "Yes" : "No" }, "mobile configuration service", managementTime, "Whether an organisation manages the phone.", "Supervision lets someone else control it.", "Yes, on a phone you own.", "Contact the seller.")
         add("Software", "Installed profiles", management?["profileCount"]?.int.map(String.init), "mobile configuration service", managementTime, "The number of configuration profiles.", "Profiles can change network and security settings.", "One you do not recognise.", "Settings, General, VPN & Device Management.")
-        add("Processor", "Chip", spec.flatMap { $0.detailed ? $0.chip : nil }, "FlynnTools model catalogue", it, "The main processor.", "Sets performance expectations.", "None. This comes from the model, not a measurement.", "No action.")
+        add("Processor", "Chip", spec?.chip, "FlynnTools model catalogue", it, "The main processor.", "Sets performance expectations.", "None. This comes from the model, not a measurement.", "No action.")
         add("Processor", "Architecture", i?["CPUArchitecture"]?.string, "lockdown CPUArchitecture", it, "The processor's instruction set.", "Technical reference.", "None.", "No action.")
         add("Processor", "Platform", i?["HardwarePlatform"]?.string, "lockdown HardwarePlatform", it, "Apple's code for the chip.", "Independent evidence of which chip is fitted.", "It does not match the model.", "Have a technician inspect it.")
         add("Battery", "Charge", percent.map { String(format: "%.0f%%", $0) }, "IORegistry CurrentCapacity", bt, "Charge level as iOS shows it.", "Context for every other battery reading.", "Sudden jumps.", "Record a session in Battery Lab.")

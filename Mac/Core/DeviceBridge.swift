@@ -38,7 +38,7 @@ struct BridgeError: LocalizedError, Sendable {
     var errorDescription: String? { message }
     var recovery: String {
         switch kind {
-        case .helperMissing: "Install the device helper with: uv tool install pymobiledevice3"
+        case .helperMissing: "Open FlynnTools and press Install, or run: flynn setup"
         case .noDevice: "Connect the iPhone with a data cable, unlock it and tap Trust if asked. Wi-Fi works once Finder has \u{201C}Show this iPhone when on Wi-Fi\u{201D} turned on."
         case .refused: "Nothing was sent to the iPhone."
         case .timeout: "Unlock the iPhone and try again. A cable is more reliable than Wi-Fi."
@@ -48,18 +48,36 @@ struct BridgeError: LocalizedError, Sendable {
     }
 }
 
-/// What a new user still has to install.
+/// Installs the device helper into FlynnTools' own folder. Nothing else on the Mac is changed, and no password is needed.
 enum HelperSetup {
-    static func missingTools(_ found: (String) -> Bool) -> [String] {
-        if found("uv") { return ["uv tool install pymobiledevice3"] }
-        return [found("brew") ? "brew install uv" : "curl -LsSf https://astral.sh/uv/install.sh | sh", "uv tool install pymobiledevice3"]
+    /// The version FlynnTools was tested with. A newer one could change what the phone's readings mean.
+    static let version = "11.69.1"
+    static let package = "pymobiledevice3==" + version
+    static var folder: URL { FTPaths.support.appendingPathComponent("helper", isDirectory: true) }
+    static var python: URL { folder.appendingPathComponent("bin/python") }
+    /// Written last, so a half finished install is never used.
+    private static var marker: URL { folder.appendingPathComponent("ready") }
+    static var installed: Bool { FileManager.default.fileExists(atPath: marker.path) && FileManager.default.isExecutableFile(atPath: python.path) }
+
+    /// Python 3.9 or later. Apple's copy is used only when its tools are present, because the stand-in opens a dialog instead.
+    static func base(_ exists: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) -> String? {
+        let own = ["/opt/homebrew/bin/python3.13", "/opt/homebrew/bin/python3.12", "/opt/homebrew/bin/python3.11", "/usr/local/bin/python3.13", "/usr/local/bin/python3.12", "/usr/local/bin/python3.11"].first(where: exists)
+        let apple = ["/Library/Developer/CommandLineTools/usr/bin/python3", "/Applications/Xcode.app/Contents/Developer/usr/bin/python3"].contains(where: exists)
+        return apple ? "/usr/bin/python3" : own
     }
-    private static func installed(_ tool: String) -> Bool {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return ["/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin", home + "/.cargo/bin"].contains { FileManager.default.isExecutableFile(atPath: $0 + "/" + tool) }
+    static func install(_ say: @Sendable (String) -> Void) throws {
+        guard let base = base() else { throw BridgeError(kind: .other, message: "Install Apple's free Command Line Tools first.") }
+        let fm = FileManager.default; try? fm.removeItem(at: folder)
+        do {
+            say("Making a private folder for it")
+            try Installer.run(base, ["-m", "venv", folder.path])
+            say("Downloading pymobiledevice3, about 120 MB on disk")
+            try Installer.run(python.path, ["-I", "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--no-input", "--only-binary", ":all:", package])
+            say("Checking that it starts")
+            try Installer.run(python.path, ["-I", "-c", "import pymobiledevice3.lockdown"])
+            try Data(version.utf8).write(to: marker)
+        } catch { try? fm.removeItem(at: folder); throw error }
     }
-    static var hasUV: Bool { installed("uv") }
-    static var steps: [String] { missingTools(installed) }
 }
 
 /// Runs the Python helper as a child process and matches replies to requests.
@@ -75,6 +93,7 @@ actor DeviceBridge {
     private var generation = 0
 
     static func interpreter() -> URL? {
+        if HelperSetup.installed { return HelperSetup.python }
         let home = FileManager.default.homeDirectoryForCurrentUser
         // The launcher's first line names the interpreter that has the library installed.
         for path in [home.appendingPathComponent(".local/bin/pymobiledevice3"), URL(fileURLWithPath: "/opt/homebrew/bin/pymobiledevice3"), URL(fileURLWithPath: "/usr/local/bin/pymobiledevice3")] {

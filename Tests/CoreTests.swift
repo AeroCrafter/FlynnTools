@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Plain executable tests: XCTest is not available without Xcode.
 @main enum CoreTests {
@@ -13,6 +14,7 @@ import Foundation
         s.battery = json(#"{"CycleCount":\#(cycles),"DesignCapacity":3000,"NominalChargeCapacity":\#(nominal),"AppleRawMaxCapacity":2700,"AppleRawCurrentCapacity":1350,"CurrentCapacity":50,"Voltage":4000,"Amperage":1000,"BatteryPower":4000,"Temperature":2500,"ExternalConnected":true,"IsCharging":true,"adapter":{"Watts":15},"power":{"SystemPowerIn":9000},"charger":{"TimeChargingThermallyLimited":0}}"#)
         s.storage = json(#"{"TotalDiskCapacity":128000000000,"TotalDataCapacity":100000000000,"AmountDataAvailable":50000000000,"TotalDataAvailable":52000000000}"#)
         s.management = json(#"{"supervised":false,"profileCount":0}"#)
+        s.signs = json(#"{"apps":[],"afc2":false}"#)
         s.crashes = json(#"{"reports":\#(crashes)}"#)
         return s
     }
@@ -43,7 +45,7 @@ import Foundation
         var off = fixture(); off.battery = json(#"{"ExternalConnected":false}"#)
         expect(state("CHG-001", off) == .notTested, "unplugged is not tested, not failed")
         print("New phone checkup")
-        let fifteen = PhoneSpec.all[0]
+        let fifteen = PhoneSpec.named("iPhone 15")!
         func quick(_ s: Snapshot, usb: Bool = true) -> QuickCheck { var q = QuickCheck(phone: "fixture", model: "iPhone 15"); q.read(s, transport: usb ? "USB" : "Wi-Fi"); return q }
         func finish(_ q: QuickCheck) -> QuickCheck { var q = q; QuickCheck.actions(fifteen).forEach { q.answer($0.id, true) }; return q }
         let fresh = fixture(nominal: 3000, cycles: 2)
@@ -84,10 +86,12 @@ import Foundation
         let bad = battery("\"BatteryInstalled\":false,\"adapter\":{\"AdapterVoltage\":9000,\"Current\":2220,\"Watts\":60},\"charger\":{\"NotChargingReason\":128}")
         for id in ["BAT-006", "CHG-004", "CHG-005"] { expect(state(id, bad) != .passed, "\(id) does not pass on odd readings") }
         print("Models")
-        expect(Set(PhoneModel.all.map(\.productType)).count == PhoneModel.all.count, "every model is listed once")
+        expect(Set(PhoneModel.all.map { $0.productType + $0.board }).count == PhoneModel.all.count, "every model and board is listed once")
+        expect(PhoneSpec.all.count == 47 && PhoneSpec.all.allSatisfy { !$0.identifiers.isEmpty && $0.w > 55 && $0.h > 110 && $0.screen.count == 2 && !$0.rear.isEmpty && !$0.colours.isEmpty }, "all 47 models have a code, sizes, cameras and colours")
         expect(DeviceReference.all.allSatisfy { r in PhoneModel.find(r.productType).map { $0.board == r.board && $0.platform == r.platform } ?? false }, "codes read from real phones match the list")
         expect(PhoneSpec.all.allSatisfy { p in p.identifiers.allSatisfy { PhoneModel.find($0)?.name == p.name } }, "detailed models use the same names")
         func model(_ type: String, _ board: String, _ chip: String) -> Snapshot { var s = fixture(); s.info = json("{\"ProductType\":\"\(type)\",\"HardwareModel\":\"\(board)\",\"HardwarePlatform\":\"\(chip)\"}"); return s }
+        expect(state("DEV-001", model("iPhone8,1", "N71mAP", "s8003")) == .passed && state("DEV-001", model("iPhone8,1", "N71AP", "s8000")) == .passed, "both iPhone 6s boards are recognised")
         expect(state("DEV-001", model("iPhone19,2", "V63AP", "t8160")) == .passed, "an iPhone 18 Pro is recognised")
         expect(state("DEV-001", model("iPhone19,2", "D37AP", "t8120")) == .investigate, "a mismatch on an untried model is not called a failure")
         expect(state("DEV-001", model("iPhone15,4", "V63AP", "t8160")) == .failed, "a mismatch on a confirmed model fails")
@@ -98,7 +102,73 @@ import Foundation
         expect(PhoneModel.all.allSatisfy { PhoneSpec.find($0.productType) != nil }, "every listed model has known buttons")
         let duo = PhoneSpec.find("iPhone19,4")
         expect(QuickCheck.actions(duo).contains { $0.how.contains("finger on the side button") } && !GuidedStep.all(for: duo).contains { $0.title == "Home button" }, "iPhone Duo uses a fingerprint on the side button, and has no Home button")
-        expect(HelperSetup.missingTools { _ in false }.count == 2 && HelperSetup.missingTools { $0 == "uv" } == ["uv tool install pymobiledevice3"], "setup shows only the missing steps")
+        expect(HelperSetup.base { _ in false } == nil && HelperSetup.base { $0.contains("homebrew") } == "/opt/homebrew/bin/python3.13" && HelperSetup.base { $0.contains("CommandLineTools") } == "/usr/bin/python3", "setup finds a Python, and never opens Apple's dialog by surprise")
+print("iOS versions and jailbreaks")
+        expect(Version("18.7.10") > Version("18.7.9") && Version("27.0") == Version("27") && Version("0.10") > Version("0.9"), "versions compare as numbers")
+        expect(IOSRelease.newest(for: ["iPhone7,2"])?.version.hasPrefix("12.5") == true, "an iPhone 6 stops at iOS 12.5")
+        expect(PhoneSpec.all.allSatisfy { IOSRelease.newest(for: $0.identifiers) != nil }, "every model has a list of iOS versions")
+        func names(_ p: String, _ v: String) -> [String] { Jailbreak.tools(p, v).map(\.name) }
+        expect(names("iPhone15,4", "27.2.1").isEmpty, "no jailbreak is offered for an iPhone 15 on iOS 27.2.1")
+        expect(names("iPhone15,4", "17.0") == ["Dopamine"] && names("iPhone10,3", "16.7.10").contains("palera1n") && !names("iPhone11,2", "16.0").contains("palera1n"), "tools match their chips")
+        if case .none(let v) = Jailbreak.answer("iPhone19,2", "27.2") { expect(v == nil, "an iPhone 18 Pro has never had one") } else { expect(false, "an iPhone 18 Pro has never had one") }
+        expect(Jailbreak.all.allSatisfy { $0.site.hasPrefix("https://") && URL(string: $0.site) != nil && !$0.kind.isEmpty }, "every tool has a safe link and a kind")
+        expect(Jailbreak.costs(PhoneSpec.named("iPhone X")!, Jailbreak.tools("iPhone10,3", "16.5"))[0].contains("Face ID"), "an iPhone X is warned about Face ID")
+        expect(JailbreakSigns(json(#"{"apps":["Sileo"],"afc2":false}"#)).found && !JailbreakSigns(json(#"{"apps":[],"afc2":false}"#)).found, "known apps are a sign")
+        print("Updates")
+        do {
+            let repo = "https://github.com/\(Online.repo)/releases"
+            func release(_ tag: String, _ host: String = repo) -> Data { Data(#"{"tag_name":"\#(tag)","html_url":"\#(repo)/tag/\#(tag)","body":"Notes","assets":[{"name":"FlynnTools-0.9.dmg","size":10,"browser_download_url":"\#(host)/download/a.dmg"},{"name":"FlynnTools-0.9.dmg.sha256","browser_download_url":"\#(host)/download/a.sha256"}]}"#.utf8) }
+            let r = try? AppRelease.parse(release("v0.9")); expect(r?.version == "0.9" && r?.signature == nil && r?.isNewer(than: "0.10") == false && r?.isNewer(than: "0.2") == true, "a release is read and compared")
+            expect((try? AppRelease.parse(release("v0.9", "https://example.com"))) == nil, "a download from another site is refused")
+            expect((try? AppRelease.parse(release("v0.9; rm"))) == nil, "an odd version is refused")
+            let key = Curve25519.Signing.PrivateKey(), pub = key.publicKey.rawRepresentation.base64EncodedString(), sum = String(repeating: "ab", count: 32)
+            let sig = try! key.signature(for: UpdateCheck.message(version: "0.9", sha256: sum)).base64EncodedString()
+            func check(_ s: String?, _ v: String = "0.9", _ file: String? = nil) -> String? { UpdateCheck.problem(version: v, sha256: sum, checksumFile: (file ?? sum) + "  FlynnTools-0.9.dmg\n", signature: s, key: pub) }
+            expect(check(sig) == nil, "a correct checksum and signature pass")
+            expect(check(sig, "0.9", String(repeating: "cd", count: 32)) != nil, "a wrong checksum is refused")
+            expect(check(nil) != nil && check("junk") != nil, "a missing or damaged signature is refused")
+            expect(check(sig, "1.0") != nil, "an old download cannot pose as a newer version")
+            expect(UpdateCheck.problem(version: "0.9", sha256: sum, checksumFile: sum, signature: sig) != nil, "a signature from another key is refused")
+            expect(Installer.blocked(URL(fileURLWithPath: "/private/var/folders/x/AppTranslocation/y/d/FlynnTools.app")) != nil && Installer.blocked(URL(fileURLWithPath: "/System/Applications/Chess.app")) != nil, "it will not replace an app it cannot write to")
+        }
+        print("Restart reports")
+        let panic = Panic(json(#"{"time":"2026-12-01-101112","kind":"missing-sensor","missing":["PRS0"],"os":"27.2"}"#), 0)
+        expect(panic.meaning.contains("charging port") && panic.date != nil, "a silent sensor points at its cable")
+        expect(Panic(json(#"{"kind":"missing-sensor","missing":["ZZ9"]}"#), 0).meaning.contains("does not know"), "an unknown sensor is not guessed")
+        expect(Panic.verdict([panic, panic, panic]).contains("one cause") && Panic.verdict([panic]).contains("not a fault"), "only a repeat is called a pattern")
+        print("Trends and alerts")
+        func day(_ n: Int, _ cap: Double, pct: Double = 50, ext: Bool = false, at: Double = 0) -> BatterySample { .init(time: Date(timeIntervalSince1970: 1_780_000_000 + Double(n) * 86400 + at), phone: "a", percent: pct, volts: 4, milliamps: -200, celsius: 30, watts: -1, cycles: 1, nominal: cap, external: ext) }
+        if case .wait = Trends.wear((0..<10).map { day($0, 3000) }, design: 3000) { expect(true, "ten days is too short for a forecast") } else { expect(false, "ten days is too short for a forecast") }
+        if case .steady = Trends.wear((0..<60).map { day($0, 2900 + ($0 % 2 == 0 ? 20 : -20)) }, design: 3000) { expect(true, "wobble is not called wear") } else { expect(false, "wobble is not called wear") }
+        if case .falling(let w) = Trends.wear((0..<100).map { day($0, 3000 - Double($0) * 1.0) }, design: 3000, now: day(99, 0).time) { expect(abs(w.perYear - 12.17) < 0.1 && abs((w.months ?? 0) - 16.5) < 0.5, "a steady fall gives the right forecast") } else { expect(false, "a steady fall gives the right forecast") }
+        let idle = (0..<70).map { day(0, 3000, pct: 90 - Double($0) / 10, at: Double($0) * 60) }
+        expect(abs((Trends.drain(idle, since: .distantPast)?.perHour ?? 0) - 6) < 0.1, "drain is worked out per hour"); expect(Trends.drain(Array(idle.prefix(20)), since: .distantPast) == nil, "twenty minutes is too short for drain")
+        var rules = AlertRules(); rules.on = true
+        func at(_ p: Double, _ c: Double = 25, ext: Bool = true, usb: Bool = false) -> AlertRules.State { .init(percent: p, celsius: c, external: ext, usb: usb) }
+        expect(rules.alerts(from: at(79), to: at(80)).map(\.id) == ["full"] && rules.alerts(from: at(80), to: at(81)).isEmpty, "the charge alert fires once")
+        expect(rules.alerts(from: at(21, ext: false), to: at(20, ext: false)).map(\.id) == ["low"] && rules.alerts(from: at(50, 39), to: at(50, 41)).map(\.id) == ["hot"], "low and hot alerts fire")
+        rules.on = false; expect(rules.alerts(from: at(79), to: at(80)).isEmpty, "alerts are silent when off")
+        print("Photos, apps and chargers")
+        let found = MediaFile.list(json(#"{"files":[{"path":"/DCIM/100APPLE/IMG_0001.HEIC","size":3},{"path":"/DCIM/../secret","size":1},{"path":"/Other/x","size":1}]}"#))
+        expect(found.map(\.relative) == ["100APPLE/IMG_0001.HEIC"], "only files inside the photo folder are used")
+        let box = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString); try! FileManager.default.createDirectory(at: box.appendingPathComponent("100APPLE"), withIntermediateDirectories: true)
+        expect(MediaFile.remaining(found, in: box).count == 1, "a missing photo is copied"); try! Data("ab".utf8).write(to: box.appendingPathComponent("100APPLE/IMG_0001.HEIC")); expect(MediaFile.remaining(found, in: box).count == 1, "a different photo does not count as copied"); expect(found[0].target(in: box)?.lastPathComponent == "IMG_0001 (2).HEIC", "another phone's photo with the same name is kept")
+        try! Data("abc".utf8).write(to: box.appendingPathComponent("100APPLE/IMG_0001.HEIC")); expect(MediaFile.remaining(found, in: box).isEmpty, "a complete photo is skipped"); expect(MediaFile(path: found[0].path, size: 3, time: 1000).target(in: box)?.lastPathComponent == "IMG_0001 (2).HEIC", "the same name and size at another time is a different photo"); try? FileManager.default.removeItem(at: box)
+        expect(AppList.csv([json(#"{"name":"=HYPERLINK(\"x\")","version":"1","bundle":"a.b","appBytes":1500000}"#)]).contains("\"'=HYPERLINK(\"\"x\"\")\",\"1\",\"a.b\",\"\",1.5,"), "an app name cannot become a formula")
+        expect(ChargerRun.make(name: "", phone: "a", start: .now, watts: [1, 2], agreed: nil, kind: nil, percent: 1, celsius: nil, drops: 0) == nil, "two readings are not enough to rate a charger")
+                var full = fixture(); expect(abs((ChargeTime.minutes(full) ?? 0) - 48.6) < 0.1, "time to 80% follows the current"); full.battery = json(#"{"ExternalConnected":false}"#); expect(ChargeTime.minutes(full) == nil, "no charger, no estimate")
+        let sale = SaleSummary.text(fixture(), concerns: [], checked: 10) ?? ""; expect(sale.contains("128 GB") && sale.contains("900 charge cycles") && !sale.contains("fixture"), "a sale description has facts and no identity")
+        let one = AppSizes(date: .now.addingTimeInterval(-3 * 86400), sizes: ["a": 1]), two = AppSizes(date: .now, sizes: ["a": 5]); let kept = AppSizes.add(two, to: [one, two]); expect(kept.previous == one && kept.kept.count == 2, "app growth compares with an earlier day")
+        expect(BatterySample.csv([day(0, 3000)]).split(separator: "\n").last?.split(separator: ",", omittingEmptySubsequences: false).count == 9, "battery history has nine columns")
+        func old(_ d: Double) -> Session { Session(date: .now.addingTimeInterval(-d * 86400), kind: .standard, snapshot: fixture(), results: []) }
+        expect(Weekly.due([old(8)], phone: "fixture") && !Weekly.due([old(2)], phone: "fixture") && Weekly.due([old(2)], phone: "other"), "the weekly check is per phone")
+        expect(state("SW-006", fixture()) == .passed && state("SW-006", Snapshot()) == .inconclusive, "no app list never reads as clean")
+        var jb = fixture(); jb.signs = json(#"{"apps":["Sileo"],"afc2":false}"#); expect(finish(quick(jb)).verdict(fifteen).advice == .sendBack, "a jailbroken phone sold as new is returned")
+        func usedQuick(_ s: Snapshot) -> QuickCheck { var q = QuickCheck(phone: "fixture", model: "iPhone 15"); q.used = true; q.read(s, transport: "USB"); QuickCheck.actions(fifteen, used: true).forEach { q.answer($0.id, true) }; return q }
+        expect(usedQuick(fixture(nominal: 2900, cycles: 600)).verdict(fifteen).advice == .keep, "a used phone may have a worn battery")
+        expect(usedQuick(fixture(nominal: 2200, cycles: 900)).verdict(fifteen).advice == .recheck, "a used phone under 80% gets a warning, not a refusal")
+        var locked = usedQuick(fixture()); locked.answer("lock", false); expect(locked.verdict(fifteen).advice == .sendBack && locked.verdict(fifteen).advice.title(used: true) == "Do not buy it", "a phone locked to someone else is refused at once")
+        expect(state("SW-008", fixture()) == .minor, "an old iOS is a minor concern")
         print("Recovery mode")
         do {
             let t0 = Date(), p = RecoveryPhone(id: "a", mode: "recovery", model: "iPhone 15", matches: true)

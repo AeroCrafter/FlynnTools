@@ -48,7 +48,7 @@ struct GuidedStep: Identifiable {
             s.append(.init(id: "TID-M01", lab: .trueDepth, title: "Touch ID", prompt: "Lock the phone, then unlock it with your fingerprint. Do this five times.", look: "Four or more successes with a clean, dry finger."))
             if b.contains("Home button") { s.append(.init(id: "HAP-M06", lab: .haptics, title: "Home button", prompt: "Press the Home button once from an app, then twice quickly.", look: "Each press should click, return home, then show your open apps.")) }
         }
-        if spec?.name == "iPhone 18 Pro" { s.append(.init(id: "CAM-M07", lab: .camera, title: "Aperture", prompt: "In Camera, photograph a nearby object with a distant background at each aperture the Main camera offers.", look: "Background blur should reduce step by step. No change between steps, or odd-shaped highlights, needs attention.")) }
+        if spec?.rear.contains(where: { $0.contains("variable aperture") }) == true { s.append(.init(id: "CAM-M07", lab: .camera, title: "Aperture", prompt: "In Camera, photograph a nearby object with a distant background at each aperture the Main camera offers.", look: "Background blur should reduce step by step. No change between steps, or odd-shaped highlights, needs attention.")) }
         return s
     }
 }

@@ -25,6 +25,22 @@ struct ClaudeRearCamera {
         return root
     }
 
+    /// Any other phone: one module per lens on a plain bracket, sized to fit between its neighbours.
+    func make(_ lenses: [PhoneShape.Lens]) -> SCNNode {
+        let root = SCNNode(), a = SCNNode(); root.name = "Rear cameras (illustrative)"; a.eulerAngles.y = .pi; root.addChildNode(a)
+        var holes: [NSBezierPath] = [], box = NSRect.null
+        for (i, l) in lenses.enumerated() {
+            let near = lenses.enumerated().filter { $0.offset != i }.map { max(abs($0.element.x - l.x), abs($0.element.y - l.y)) }.min() ?? 99, main = l.name.hasPrefix("Main")
+            let size = min(main ? 15.4 : 12.2, near - 0.8, l.r * 2.2), k = size / (main ? 15.4 : 12.2)
+            let m = SCNNode(); m.position = SCNVector3(l.x, l.y, 0); m.scale = SCNVector3(k, k, 1); a.addChildNode(m); module(main: main, x: 0, y: 0, label: l.name.replacingOccurrences(of: " camera", with: "").uppercased(), in: m)
+            holes.append(Kit.roundedRect(size + 0.3, size + 0.3, 1.3 * k, cx: l.x, cy: l.y)); box = box.union(NSRect(x: l.x - size/2 - 1.2, y: l.y - size/2 - 1.2, width: size + 2.4, height: size + 2.4))
+            let end = (lenses.map(\.y).min() ?? 0) - size/2 - 6 - CGFloat(i % 2) * 4, x = l.x + (lenses.contains { $0.y < l.y - 1 && abs($0.x - l.x) < 2 } ? -size * 0.2 : 0)
+            Kit.ribbon([(x, l.y - size/2 + 1, -2.2), (x, l.y - size/2 - 1, -2.6), (x, (l.y - size/2 + end)/2, -3.1), (x, end, -3.2)], width: size * 0.4, Mat.polyimide, name: "Flex", in: a); tail(x: x, y: end - 0.6, z: -3.2, w: size * 0.56, pins: 14, in: a)
+        }
+        Kit.extrude(Kit.cut(Kit.roundedRect(box.width, box.height, 1.6, cx: box.midX, cy: box.midY), holes), 0.42, chamfer: 0.09, Mat.steel, z: 0.9, name: "Stamped bracket", in: a)
+        return root
+    }
+
     private func tail(x: CGFloat, y: CGFloat, z: CGFloat, w: CGFloat, pins: Int, in p: SCNNode) {
         Kit.extrude(Kit.roundedRect(w + 1, 3.6, 0.7, cx: x, cy: y), 0.22, chamfer: 0.04, Mat.polyimide, z: z, in: p)
         Kit.extrude(Kit.roundedRect(w + 0.4, 3.1, 0.5, cx: x, cy: y), 0.3, chamfer: 0.08, Mat.steel, z: z + 0.24, name: "Stiffener", in: p)
@@ -52,7 +68,7 @@ struct ClaudeRearCamera {
         }
     }
 
-    private func module(main: Bool, x: CGFloat, y: CGFloat, in p: SCNNode) {
+    private func module(main: Bool, x: CGFloat, y: CGFloat, label: String? = nil, in p: SCNNode) {
         let m = SCNNode()
         m.name = main ? "Main camera" : "Ultra Wide camera"
         m.position = SCNVector3(x, y, 0)
@@ -90,7 +106,7 @@ struct ClaudeRearCamera {
             }
         }
         lens(r: r, main: main, in: m)
-        etch(main: main, s: s, in: m)
+        etch(main: main, s: s, label: label, in: m)
     }
 
     private func place(_ x: CGFloat, _ y: CGFloat, _ p: SCNNode) -> SCNNode {
@@ -138,13 +154,13 @@ struct ClaudeRearCamera {
         _ = Kit.lathe([(clear, top - 3.1), (0, top - 3.1)], segments: 64, Mat.pbr(0x05060A, metal: 0.2, rough: 0.15, coat: 1), in: m)
     }
 
-    private func etch(main: Bool, s: CGFloat, in m: SCNNode) {
+    private func etch(main: Bool, s: CGFloat, label: String?, in m: SCNNode) {
         // Markings on the display side of the can. Decorative: not real part or serial numbers.
         let ink = NSColor(white: 0.16, alpha: 0.85)
         let z: CGFloat = -2.37
         Kit.extrude(Kit.roundedRect(s - 1.4, s - 1.4, 0.8), 0.12, chamfer: 0.03, Mat.nickel, z: z + 0.04, name: "Rear plate", in: m)
         Kit.decal(Tex.matrix(main ? 91 : 57, ink: ink), 3.1, 3.1, x: s/2 - 3.2, y: s/2 - 3.2, z: z - 0.04, facingBack: true, in: m)
-        let t = Tex.text([(main ? "MAIN" : "ULTRA WIDE", 54, true), ("ILLUSTRATIVE", 34, false), ("NOT A PART No.", 34, false)], w: 420, h: 190, ink: ink, mono: true)
+        let t = Tex.text([(label ?? (main ? "MAIN" : "ULTRA WIDE"), 54, true), ("ILLUSTRATIVE", 34, false), ("NOT A PART No.", 34, false)], w: 420, h: 190, ink: ink, mono: true)
         Kit.decal(t, 6.6, 2.98, x: s/2 - 4.8, y: -s/2 + 2.8, z: z - 0.04, facingBack: true, in: m)
     }
 }

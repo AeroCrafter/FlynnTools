@@ -1,12 +1,24 @@
 import Foundation
 
-/// Every iPhone since the iPhone 8. Made by Tools/models.py from the hardware list in pymobiledevice3 11.69.1. Do not edit by hand.
+/// Every iPhone since the iPhone 6. Made by Tools/models.py from the hardware list in pymobiledevice3 11.69.1. Do not edit by hand.
 /// Cycle ratings: apple.com/batteries/service-and-recycling
 struct PhoneModel {
     let productType: String, name: String, board: String, platform: String
     let ratedCycles: Int
     static func find(_ p: String?) -> PhoneModel? { p.flatMap { p in all.first { $0.productType == p } } }
     static let all: [PhoneModel] = [
+        .init(productType: "iPhone7,1", name: "iPhone 6 Plus", board: "N56AP", platform: "t7000", ratedCycles: 500),
+        .init(productType: "iPhone7,2", name: "iPhone 6", board: "N61AP", platform: "t7000", ratedCycles: 500),
+        .init(productType: "iPhone8,1", name: "iPhone 6s", board: "N71AP", platform: "t8000", ratedCycles: 500),
+        .init(productType: "iPhone8,1", name: "iPhone 6s", board: "N71MAP", platform: "t8003", ratedCycles: 500),
+        .init(productType: "iPhone8,2", name: "iPhone 6s Plus", board: "N66AP", platform: "t8000", ratedCycles: 500),
+        .init(productType: "iPhone8,2", name: "iPhone 6s Plus", board: "N66MAP", platform: "t8003", ratedCycles: 500),
+        .init(productType: "iPhone8,4", name: "iPhone SE (1st gen)", board: "N69AP", platform: "t8003", ratedCycles: 500),
+        .init(productType: "iPhone8,4", name: "iPhone SE (1st gen)", board: "N69UAP", platform: "t8000", ratedCycles: 500),
+        .init(productType: "iPhone9,1", name: "iPhone 7", board: "D10AP", platform: "t8010", ratedCycles: 500),
+        .init(productType: "iPhone9,2", name: "iPhone 7 Plus", board: "D11AP", platform: "t8010", ratedCycles: 500),
+        .init(productType: "iPhone9,3", name: "iPhone 7", board: "D101AP", platform: "t8010", ratedCycles: 500),
+        .init(productType: "iPhone9,4", name: "iPhone 7 Plus", board: "D111AP", platform: "t8010", ratedCycles: 500),
         .init(productType: "iPhone10,1", name: "iPhone 8", board: "D20AP", platform: "t8015", ratedCycles: 500),
         .init(productType: "iPhone10,2", name: "iPhone 8 Plus", board: "D21AP", platform: "t8015", ratedCycles: 500),
         .init(productType: "iPhone10,3", name: "iPhone X", board: "D22AP", platform: "t8015", ratedCycles: 500),

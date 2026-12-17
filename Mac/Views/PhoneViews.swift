@@ -64,7 +64,7 @@ struct OverviewView: View {
             }
         case "identity":
             Panel("This iPhone") {
-                HStack { Fact(label: "Model", value: s.modelName); Fact(label: "iOS", value: s.info?["ProductVersion"]?.string); Fact(label: "Chip", value: s.spec.flatMap { $0.detailed ? $0.chip : s.info?["HardwarePlatform"]?.string }) }
+                HStack { Fact(label: "Model", value: s.modelName); Fact(label: "iOS", value: s.info?["ProductVersion"]?.string); Fact(label: "Chip", value: s.spec?.chip) }
                 HStack { Fact(label: "Activation", value: s.info?["ActivationState"]?.string); Fact(label: "Supervised", value: s.management?["supervised"]?.bool.map { $0 ? "Yes" : "No" }); Fact(label: "Part number", value: s.info?["ModelNumber"]?.string) }
             }
         default: EmptyView()
@@ -107,7 +107,7 @@ struct InformationView: View {
                 ForEach(Array(Set(all.map(\.group))).sorted { a, b in all.firstIndex { $0.group == a }! < all.firstIndex { $0.group == b }! }, id: \.self) { g in
                     Panel(g) { VStack(spacing: 0) { ForEach(all.filter { $0.group == g }) { r in row(r) } } }
                 }
-                if let s = app.device.snap.spec, s.detailed { Panel("Published details for \(s.name)") {
+                if let s = app.device.snap.spec { Panel("Published details for \(s.name)") {
                     Bullets(title: "Display", items: [s.display]); Bullets(title: "Rear cameras", items: s.rearCameras); Bullets(title: "Front camera", items: [s.front]); Bullets(title: "Buttons", items: s.buttons); Bullets(title: "Sources", items: s.sources)
                 } }
             }
@@ -138,11 +138,19 @@ struct InformationView: View {
 struct ExplorerView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.ft) private var t
-    struct Row: Identifiable { let id: String, name: String, version: String, app: Double, data: Double; var total: Double { app + data } }
+    struct Row: Identifiable { let id: String, name: String, version: String, app: Double, data: Double; let change: Double?; var total: Double { app + data }; var grew: Double { change ?? 0 } }
     @State private var q = ""
     @State private var order = [KeyPathComparator(\Row.total, order: .reverse)]
+    private var list: [Row] {
+        let old = app.device.earlierSizes
+        return app.device.apps.compactMap { a -> Row? in
+            guard let id = a["bundle"]?.string else { return nil }
+            let size = a["appBytes"]?.double ?? 0, data = a["dataBytes"]?.double ?? 0
+            return Row(id: id, name: a["name"]?.string ?? id, version: a["version"]?.string ?? "", app: size, data: data, change: old.map { size + data - ($0.sizes[id] ?? 0) })
+        }
+    }
     var body: some View {
-        let rows = app.device.apps.compactMap { a in a["bundle"]?.string.map { Row(id: $0, name: a["name"]?.string ?? $0, version: a["version"]?.string ?? "", app: a["appBytes"]?.double ?? 0, data: a["dataBytes"]?.double ?? 0) } }.filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) }.sorted(using: order)
+        let rows = list.filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) }.sorted(using: order)
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) { Text("Device Explorer").font(t.font(25, .semibold)).foregroundStyle(t.cText); Text("Apps you installed and the space each one uses. This list stays on your Mac and is never added to reports.").font(t.font(13)).foregroundStyle(t.cDim) }
             if !app.device.isConnected { Away() }
@@ -150,6 +158,7 @@ struct ExplorerView: View {
                 Button(app.device.apps.isEmpty ? "Load apps" : "Reload") { Task { await app.device.loadApps() } }.buttonStyle(FTButton(prominent: app.device.apps.isEmpty)).disabled(!app.device.isConnected || app.device.loadingApps)
                 if app.device.loadingApps { ProgressView().controlSize(.small); Text("Measuring app sizes. This can take a minute.").font(t.font(12)).foregroundStyle(t.cDim) }
                 Spacer()
+                if !app.device.apps.isEmpty { Button("Save as spreadsheet") { let p = NSSavePanel(); p.allowedContentTypes = [.commaSeparatedText]; p.nameFieldStringValue = "iPhone apps.csv"; guard p.runModal() == .OK, let u = p.url else { return }; try? AppList.csv(app.device.apps).write(to: u, atomically: true, encoding: .utf8) }.buttonStyle(FTButton()).help("Useful as a list of what to reinstall") }
                 if !rows.isEmpty { Text("\(rows.count) apps, \(Snapshot.gb(rows.map(\.total).reduce(0, +)))").font(t.digits(12)).foregroundStyle(t.cDim); TextField("Filter apps", text: $q).textFieldStyle(.roundedBorder).frame(width: 200) }
             }
             if let p = app.device.problems["apps"] { Text(p).font(t.font(12.5)).foregroundStyle(t.cWarn) }
@@ -159,6 +168,7 @@ struct ExplorerView: View {
                     TableColumn("App size", value: \.app) { Text(Snapshot.gb($0.app)).monospacedDigit() }.width(90)
                     TableColumn("Data", value: \.data) { Text(Snapshot.gb($0.data)).monospacedDigit() }.width(90)
                     TableColumn("Total", value: \.total) { Text(Snapshot.gb($0.total)).monospacedDigit() }.width(90)
+                    TableColumn(app.device.earlierSizes.map { "Since \($0.date.formatted(.dateTime.day().month(.abbreviated)))" } ?? "Growth", value: \.grew) { r in Text(r.change.map { abs($0) < 1e6 ? "Same" : String(format: "%+.0f MB", $0 / 1e6) } ?? "Next visit").monospacedDigit().foregroundStyle((r.change ?? 0) > 2e8 ? t.cWarn : t.cDim) }.width(90)
                 }.scrollContentBackground(.hidden).clipShape(RoundedRectangle(cornerRadius: t.radius)).overlay(RoundedRectangle(cornerRadius: t.radius).strokeBorder(t.cLine))
             } else { Spacer() }
         }.padding(24)
@@ -178,8 +188,8 @@ struct CommandView: View {
     var body: some View {
         HStack(spacing: 0) {
             List(selection: $selected) {
-                ForEach(["Device", "Diagnostics", "Power", "Companion"], id: \.self) { g in
-                    SwiftUI.Section(g) { ForEach(FlynnCommand.all.filter { $0.group == g }) { c in Label(c.name, systemImage: c.icon).font(t.font(12.5)).foregroundStyle(c.unavailable == nil ? t.cText : t.cDim).tag(c.id) } }
+                ForEach(["Device", "Diagnostics", "Power"], id: \.self) { g in
+                    SwiftUI.Section(g) { ForEach(FlynnCommand.all.filter { $0.group == g }) { c in Label(c.name, systemImage: c.icon).font(t.font(12.5)).foregroundStyle(t.cText).tag(c.id) } }
                 }
             }.scrollContentBackground(.hidden).frame(width: 230)
             Rectangle().fill(t.cLine).frame(width: 1)
@@ -212,10 +222,10 @@ struct CommandView: View {
     private func card(_ c: FlynnCommand) -> some View {
         Panel(c.name, trailing: { Text(c.syntax).font(.system(size: 12, design: .monospaced)).foregroundStyle(t.cDim).textSelection(.enabled) }) {
             Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 5) {
-                row("Available", c.unavailable ?? (c.place == .iphone && !app.device.isConnected ? "No. The iPhone is not connected." : "Yes"))
+                row("Available", c.place == .iphone && !app.device.isConnected ? "No. The iPhone is not connected." : "Yes")
                 row("Requires", c.requirement); row("Expected", c.expect); row("Consequence", c.consequence)
             }
-            Button(c.power == nil ? "Run" : "\(c.name)…") { start(c) }.buttonStyle(FTButton(prominent: c.power == nil)).disabled(c.unavailable != nil || (c.place == .iphone && !app.device.isConnected))
+            Button(c.power == nil ? "Run" : "\(c.name)…") { start(c) }.buttonStyle(FTButton(prominent: c.power == nil)).disabled((c.place == .iphone && !app.device.isConnected))
         }
     }
     private func row(_ k: String, _ v: String) -> some View { GridRow { Text(k).foregroundStyle(t.cDim).frame(width: 88, alignment: .leading); Text(v).foregroundStyle(t.cText).fixedSize(horizontal: false, vertical: true) }.font(t.font(12.5)) }
@@ -226,7 +236,6 @@ struct CommandView: View {
         selected = c.id; start(c)
     }
     private func start(_ c: FlynnCommand) {
-        if let why = c.unavailable { log.append(Entry(command: c.syntax, output: why, ok: false)); return }
         if c.power != nil { confirm = c; return }
         guard let run = c.run else { return }
         execute(c) { try await run(app) }

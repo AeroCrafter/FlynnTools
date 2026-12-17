@@ -320,8 +320,9 @@ final class BluetoothProbe: NSObject, CBCentralManagerDelegate {
     }
 
     private func reach(_ t: NWInterface.InterfaceType) async -> Bool {
-        let p = NWParameters.tcp; p.requiredInterfaceType = t; let c = NWConnection(host: "captive.apple.com", port: 80, using: p); var ok = false
-        c.stateUpdateHandler = { if case .ready = $0 { ok = true } }; c.start(queue: .main); for _ in 0..<24 where !ok { await pause(0.25) }; c.cancel(); return ok
+        let p = NWParameters.tcp; p.requiredInterfaceType = t; let c = NWConnection(host: "captive.apple.com", port: 80, using: p); defer { c.cancel() }
+        c.start(queue: .main); for _ in 0..<24 { if c.state == .ready { return true }; await pause(0.25) }
+        return c.state == .ready
     }
     private func network() async {
         let w = await reach(.wifi); set("wifi", "Wi-Fi", w ? .passed : .untested, w ? "Reached Apple over Wi-Fi." : "Could not connect over Wi-Fi. Join a network and run it again.")

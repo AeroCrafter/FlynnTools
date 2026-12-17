@@ -1,7 +1,7 @@
 import Foundation
 
 struct FlynnCommand: Identifiable {
-    enum Where { case iphone, mac, companion }
+    enum Where { case iphone, mac }
     var id: String { syntax }
     let name: String, syntax: String, icon: String, group: String
     let place: Where
@@ -9,11 +9,8 @@ struct FlynnCommand: Identifiable {
     var consequence = "None. Reads only."
     /// Non-nil for actions that interrupt the phone. These always ask first.
     var power: String? = nil
-    var unavailable: String? = nil
     var run: (@MainActor (AppModel) async throws -> String)? = nil
-    var requirement: String { switch place { case .iphone: "Paired iPhone over USB or Wi-Fi"; case .mac: "This Mac only"; case .companion: "FlynnTools Companion on the iPhone" } }
-
-    static let needsCompanion = "Not built yet. The Mac can read the iPhone app's results but cannot control it."
+    var requirement: String { switch place { case .iphone: "Paired iPhone over USB or Wi-Fi"; case .mac: "This Mac only" } }
 
     @MainActor private static func read(_ app: AppModel, _ labels: [String]) async throws -> String {
         await app.device.refreshAll()
@@ -44,10 +41,14 @@ struct FlynnCommand: Identifiable {
         .init(name: "Restart", syntax: "flynn device reboot", icon: "restart", group: "Power", place: .iphone, expect: "The phone restarts. FlynnTools reconnects after you unlock it.", consequence: "Unsaved work in apps is lost. Calls and downloads stop.", power: "restart"),
         .init(name: "Power off", syntax: "flynn device shutdown", icon: "power", group: "Power", place: .iphone, expect: "The phone turns off.", consequence: "It stays off until you press the side button. FlynnTools cannot turn it on.", power: "shutdown"),
         .init(name: "Enter recovery mode", syntax: "flynn device recovery", icon: "lifepreserver", group: "Power", place: .iphone, expect: "The screen shows a cable and computer.", consequence: "The phone is unusable until it leaves recovery. FlynnTools then offers to take it out. Back up first.", power: "enter_recovery"),
-        .init(name: "Check for iOS updates", syntax: "flynn device update", icon: "arrow.down.circle", group: "Device", place: .iphone, expect: "Compares with the newest iOS.", unavailable: "FlynnTools does not contact outside servers. On the iPhone, use Settings, General, Software Update."),
-        .init(name: "Camera preview", syntax: "flynn camera front preview", icon: "camera", group: "Companion", place: .companion, expect: "Shows the chosen camera.", unavailable: needsCompanion),
-        .init(name: "Monitor sensors", syntax: "flynn sensors monitor", icon: "gyroscope", group: "Companion", place: .companion, expect: "Streams motion readings.", unavailable: needsCompanion),
-        .init(name: "Current location", syntax: "flynn location current", icon: "location", group: "Companion", place: .companion, expect: "Shows position and accuracy.", unavailable: needsCompanion),
-        .init(name: "Torch", syntax: "flynn torch on", icon: "flashlight.on.fill", group: "Companion", place: .companion, expect: "Turns the torch on.", unavailable: needsCompanion),
+        .init(name: "Check for iOS updates", syntax: "flynn device update", icon: "arrow.down.circle", group: "Device", place: .iphone, expect: "Compares with the versions Apple allows now.", consequence: "Sends the model code to api.ipsw.me. Changes nothing on the phone.", run: { app in
+            await app.device.refreshAll(); guard let p = app.device.snap.info?["ProductType"]?.string, let now = app.device.snap.info?["ProductVersion"]?.string else { throw BridgeError(kind: .noDevice, message: "The iPhone is not reachable.") }
+            let open = try await Online.firmware(p).filter(\.signed).map(\.version); guard let top = open.first else { return "Apple lists no installable version right now." }
+            return (Version(top) > Version(now) ? "iOS \(top) is available. This iPhone has \(now)." : "This iPhone has the newest version, \(now).") + "\nInstallable now: \(open.joined(separator: ", "))" }),
+        .init(name: "Restart reports", syntax: "flynn logs panics", icon: "arrow.clockwise.circle", group: "Device", place: .iphone, expect: "Explains each time the phone restarted by itself.", run: { app in
+            await app.lookups.readPanics(app.device); if let p = app.lookups.problem["panics"] { throw BridgeError(kind: .other, message: p) }
+            let all = app.lookups.panics ?? []; return ([Panic.verdict(all)] + all.map { "\($0.time): \($0.title)" }).joined(separator: "\n") }),
+        .init(name: "Look for a jailbreak", syntax: "flynn device jailbreak", icon: "lock.open", group: "Device", place: .iphone, expect: "Looks for known jailbreak apps and open file access.", run: { app in
+            await app.lookups.lookForJailbreak(app.device); if let p = app.lookups.problem["signs"] { throw BridgeError(kind: .other, message: p) }; return app.lookups.signs?.summary ?? "No answer." }),
     ]
 }

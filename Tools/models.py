@@ -10,7 +10,7 @@ from pymobiledevice3.irecv_devices import IRECV_DEVICES
 rows = []
 for d in IRECV_DEVICES:
     m = re.fullmatch(r"iPhone(\d+),(\d+)", d.product_type)
-    if not m or not 10 <= int(m[1]) < 99 or not re.match(r"iPhone (8|X|SE|1\d|Air|Duo)", d.display_name):
+    if not m or not 7 <= int(m[1]) < 99 or not re.match(r"iPhone (6|7|8|X|SE|1\d|Air|Duo)", d.display_name):
         continue
     key = (int(m[1]), int(m[2]))
     # Apple: 80% of capacity at 1,000 cycles for iPhone 15 and later, 500 for iPhone 14 and earlier.
@@ -19,7 +19,7 @@ for d in IRECV_DEVICES:
     rows.append((key, f'        .init(productType: "{d.product_type}", name: "{name}", board: "{d.hardware_model.upper()}", platform: "t{d.chip_id:04x}", ratedCycles: {cycles}),'))
 print(f"""import Foundation
 
-/// Every iPhone since the iPhone 8. Made by Tools/models.py from the hardware list in pymobiledevice3 {version("pymobiledevice3")}. Do not edit by hand.
+/// Every iPhone since the iPhone 6. Made by Tools/models.py from the hardware list in pymobiledevice3 {version("pymobiledevice3")}. Do not edit by hand.
 /// Cycle ratings: apple.com/batteries/service-and-recycling
 struct PhoneModel {{
     let productType: String, name: String, board: String, platform: String

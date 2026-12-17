@@ -167,6 +167,13 @@ async def cmd_battery(args):
     return out
 
 
+async def cmd_backup(args):
+    """Whether backups are turned on. The phone does not say when the last one was made."""
+    ld = await S.connect(args.get("device"))
+    v = await ld.get_value(domain="com.apple.mobile.backup") or {}
+    return {"cloud": v.get("CloudBackupEnabled"), "encrypted": v.get("WillEncrypt")}
+
+
 async def cmd_storage(args):
     ld = await S.connect(args.get("device"))
     return pick(await ld.get_value(domain="com.apple.disk_usage"), DISK_KEYS)
@@ -201,6 +208,152 @@ async def cmd_crashes(args):
         if m:
             reports.append({"process": m.group(1), "time": m.group(2)})
     return {"reports": reports}
+
+
+def read_panic(text):
+    """Keeps only the cause. The rest of a panic report can hold identifiers and lists every running app."""
+    head, _, body = text.partition("\n")
+    try:
+        system = json.loads(head).get("os_version")
+        words = str(json.loads(body).get("panicString") or "")
+    except ValueError:
+        system, words = None, text[:20_000]
+    missing = re.search(r"[Mm]issing sensor\(s\)\s*:?\s*([A-Za-z0-9 ,]{1,80})", words)
+    silent = re.search(r"no successful checkins from ([\w.\-]{1,60})", words)
+    names = re.findall(r"\b[A-Za-z]{2,3}[0-9][A-Za-z0-9]?\b", missing.group(1))[:8] if missing else []
+    kind = "missing-sensor" if names else "watchdog" if silent else "assertion" if re.search(r"assert(ion)? failed", words, re.I) else "other"
+    system = re.search(r"\d+(\.\d+)+", str(system or ""))
+    return {"kind": kind, "missing": names, "process": silent.group(1) if silent else None, "os": system.group(0) if system else None}
+
+
+async def cmd_panics(args):
+    """The cause of each full restart, newest first."""
+    ld = await S.connect(args.get("device"))
+    out = []
+    async with CrashReportsManager(ld) as manager:
+        names = [(m.group(2), n) for n in await manager.ls("/", depth=2) for m in [REPORT_NAME.match(n.rsplit("/", 1)[-1])] if m and m.group(1) == "panic-full"]
+        for when, name in sorted(names, reverse=True)[:20]:
+            try:
+                out.append({"time": when, **read_panic((await manager.afc.get_file_contents(name)).decode("utf-8", "replace"))})
+            except Exception:
+                out.append({"time": when, "kind": "other", "missing": [], "process": None, "os": None})
+    return {"panics": out, "total": len(names)}
+
+
+JAILBREAK_APPS = {
+    "com.saurik.Cydia": "Cydia", "org.coolstar.SileoStore": "Sileo", "org.coolstar.SileoNightly": "Sileo", "xyz.willy.Zebra": "Zebra", "me.apptapp.installer": "Installer",
+    "com.opa334.Dopamine": "Dopamine", "com.opa334.TrollStore": "TrollStore", "science.xnu.undecimus": "unc0ver", "com.samiiau.loader": "palera1n loader",
+    "org.coolstar.odyssey": "Odyssey", "org.coolstar.taurine": "Taurine", "org.coolstar.electra": "Electra", "com.tigisoftware.Filza": "Filza",
+}
+
+
+async def cmd_jailbreak_signs(args):
+    """Only names from the list above are returned, never the other apps on the phone."""
+    from pymobiledevice3.exceptions import InvalidServiceError
+    ld = await S.connect(args.get("device"))
+    async with InstallationProxyService(ld) as proxy:
+        apps = await proxy.get_apps(application_type="Any")
+    low = {k.lower(): v for k, v in JAILBREAK_APPS.items()}
+    try:
+        await (await ld.start_lockdown_service("com.apple.afc2")).close()
+        open_files = True
+    except InvalidServiceError:
+        open_files = False          # every normal iPhone refuses this. Any other failure is an error, not a clean result.
+    return {"apps": sorted({low[b.lower()] for b in apps if b.lower() in low}), "afc2": open_files}
+
+
+async def media(ld):
+    from pymobiledevice3.services.afc import AfcService
+    return AfcService(ld)
+
+
+async def cmd_media_list(args):
+    """Photos and videos stored on the phone: path, size and when each was last changed."""
+    ld = await S.connect(args.get("device"))
+    files = []
+    async with await media(ld) as afc:
+        for folder in await afc.listdir("/DCIM"):
+            if folder.startswith("."):
+                continue
+            path = "/DCIM/" + folder
+            for name in await afc.listdir(path):
+                info = await afc.stat(path + "/" + name) if not name.startswith(".") else {}
+                if info.get("st_ifmt") == "S_IFREG":
+                    files.append({"path": path + "/" + name, "size": info["st_size"], "time": info["st_mtime"].timestamp()})
+    return {"files": files}
+
+
+async def cmd_media_copy(args):
+    """Copies one file to the Mac. It is read-only on the phone, and a file only gets its real name once complete."""
+    import os
+    source, target = str(args.get("path")), str(args.get("to"))
+    if not source.startswith("/DCIM/") or ".." in source.split("/") or not os.path.isabs(target) or ".." in target.split("/"):
+        raise Refused("Only photos and videos can be copied.")
+    if os.path.exists(target):
+        raise Refused("A file with that name is already there.")
+    ld = await S.connect(args.get("device"))
+    part = target + ".part"
+    try:
+        async with await media(ld) as afc:
+            info = await afc.stat(source)
+            handle = await afc.fopen(source)
+            try:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                done = 0
+                with open(part, "wb") as out:
+                    while done < info["st_size"]:
+                        block = await afc.fread(handle, min(1 << 20, info["st_size"] - done))
+                        if not block:
+                            break
+                        out.write(block)
+                        done += len(block)
+            finally:
+                await afc.fclose(handle)
+        if done != info["st_size"]:
+            raise RuntimeError("The file arrived incomplete.")
+        os.utime(part, (info["st_mtime"].timestamp(),) * 2)
+        os.replace(part, target)
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+    return {"bytes": done}
+
+
+LOG = {"task": None, "lines": None, "error": None}
+
+
+async def cmd_log(args):
+    """Live system log. The first call starts it, each later call returns what arrived since, and stop ends it."""
+    import collections
+    from pymobiledevice3.services.os_trace import OsTraceService
+    if args.get("stop"):
+        if LOG["task"]:
+            LOG["task"].cancel()
+        LOG.update(task=None, lines=None, error=None)
+        return {"lines": []}
+    if LOG["task"] is None:
+        ld = await S.connect(args.get("device"))
+        LOG.update(lines=collections.deque(maxlen=5000), error=None)
+
+        async def follow():
+            try:
+                async with OsTraceService(ld) as service:
+                    async for e in service.syslog():
+                        if getattr(e.level, "name", "") == "DEBUG" and not args.get("debug"):
+                            continue        # raw sensor values arrive many times a second
+                        LOG["lines"].append({"time": e.timestamp.strftime("%H:%M:%S"), "process": e.filename.rsplit("/", 1)[-1][:60],
+                                             "level": getattr(e.level, "name", "NOTICE"), "text": sanitize(e.message)})
+            except Exception as problem:
+                LOG["error"] = sanitize(str(problem)) or type(problem).__name__
+        LOG["task"] = asyncio.create_task(follow())
+        await asyncio.sleep(0.3)
+    rows = list(LOG["lines"])
+    LOG["lines"].clear()
+    if LOG["error"] and not rows:
+        problem = LOG["error"]
+        LOG.update(task=None, lines=None, error=None)
+        raise RuntimeError(problem)
+    return {"lines": rows}
 
 
 async def cmd_management(args):

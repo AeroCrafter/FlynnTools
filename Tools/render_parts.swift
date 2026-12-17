@@ -11,7 +11,7 @@ import Metal
             ("battery", { ClaudeParts.battery() }, 0.45, 0.35), ("board", { ClaudeParts.logicBoard() }, 0.45, 0.4), ("board-back", { ClaudeParts.logicBoard() }, .pi + 0.45, 0.4), ("taptic", { ClaudeParts.taptic() }, 0.4, 0.6), ("speaker", { ClaudeParts.speaker() }, 0.4, 0.6),
             ("usbc", { ClaudeParts.usbC() }, 0.5, -0.5), ("sim", { ClaudeParts.sim() }, 0.4, 0.6), ("truedepth", { ClaudeParts.trueDepth() }, 0.4, 0.5), ("magsafe", { ClaudeParts.magSafe() }, .pi + 0.5, 0.4),
             ("frame", { f.enclosure() }, 0.6, -0.5), ("midplate", { f.midplate() }, 0.4, 0.3), ("display", { f.display() }, 0.4, 0.2), ("display-back", { f.display() }, .pi + 0.5, 0.3),
-            ("back15", { f.backGlass() }, .pi + 0.5, 0.35), ("back17", { PhoneShape.seventeen.backGlass() }, .pi + 0.5, 0.35), ("back18", { PhoneShape.eighteen.backGlass() }, .pi + 0.5, 0.35)]
+            ("back15", { f.backGlass() }, .pi + 0.5, 0.35), ("back17", { PhoneShape.all.first { $0.name == "iPhone 17" }!.backGlass() }, .pi + 0.5, 0.35), ("back18", { PhoneShape.all.first { $0.name == "iPhone 18 Pro" }!.backGlass() }, .pi + 0.5, 0.35)]
         for (name, make, yaw, pitch) in jobs where only.isEmpty || only.contains(name) {
             let t0 = Date(), model = make(), (lo, hi) = model.boundingBox
             let scene = Studio.scene(); scene.rootNode.addChildNode(model)

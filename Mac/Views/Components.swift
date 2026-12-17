@@ -39,6 +39,16 @@ struct StateMark: View {
     }
 }
 
+/// Set by the page drawing tool, because a scroll view cannot be drawn without a visible window.
+private struct UnrolledKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues { var unrolled: Bool { get { self[UnrolledKey.self] } set { self[UnrolledKey.self] = newValue } } }
+/// A scroll view, or the bare content when pages are being drawn to a file.
+struct Scroller<C: View>: View {
+    @Environment(\.unrolled) private var flat
+    @ViewBuilder var content: C
+    var body: some View { if flat { content } else { ScrollView { content } } }
+}
+
 struct Page<Content: View>: View {
     @Environment(\.ft) private var t
     @Environment(AppModel.self) private var app
@@ -46,7 +56,7 @@ struct Page<Content: View>: View {
     @ViewBuilder var content: Content
     init(_ title: String, _ lead: String, @ViewBuilder content: () -> Content) { self.title = title; self.lead = lead; self.content = content() }
     var body: some View {
-        ScrollView {
+        Scroller {
             VStack(alignment: .leading, spacing: app.compact ? 10 : 16) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(t.font(25, .semibold)).foregroundStyle(t.cText).accessibilityAddTraits(.isHeader)
@@ -120,14 +130,29 @@ struct Fact: View {
     }
 }
 
-struct CopyLine: View {
+/// One button that fetches the device helper.
+struct HelperPanel: View {
     @Environment(\.ft) private var t
-    let text: String
-    @State private var copied = false
+    @Environment(AppModel.self) private var app
+    @State private var step: String?
+    @State private var problem: String?
     var body: some View {
-        HStack { Text(text).font(.system(size: 12.5, design: .monospaced)).foregroundStyle(t.cText).textSelection(.enabled); Spacer()
-            Button(copied ? "Copied" : "Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string); copied = true }.buttonStyle(FTButton())
-        }.padding(8).overlay(RoundedRectangle(cornerRadius: t.radius).strokeBorder(t.cLine))
+        VStack(alignment: .leading, spacing: 10) {
+            Text("FlynnTools talks to the iPhone through a free program called pymobiledevice3. It goes in FlynnTools' own folder, needs no password, and comes from pypi.org, the usual source for Python programs.").font(t.font(13)).foregroundStyle(t.cDim).fixedSize(horizontal: false, vertical: true)
+            if HelperSetup.base() == nil {
+                Text("Your Mac first needs Apple's free Command Line Tools. Press the button, agree in Apple's window, and come back when it finishes.").font(t.font(13)).foregroundStyle(t.cText).fixedSize(horizontal: false, vertical: true)
+                Button("Get Apple's tools") { let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/xcode-select"); p.arguments = ["--install"]; try? p.run() }.buttonStyle(FTButton(prominent: true))
+            } else if let step { HStack(spacing: 10) { ProgressView().controlSize(.small); Text(step).font(t.font(13)).foregroundStyle(t.cText) } }
+            else { Button("Install the device helper") { install() }.buttonStyle(FTButton(prominent: true)) }
+            if let problem { Text(problem).font(t.font(12.5)).foregroundStyle(t.cBad).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
+        }
+    }
+    private func install() {
+        problem = nil; step = "Starting"
+        Task {
+            do { try await Task.detached { try HelperSetup.install { s in Task { @MainActor in if step != nil { step = s } } } }.value; step = nil; await app.device.refreshAll() }
+            catch { step = nil; problem = "It could not be installed. Check the internet connection and try again. \(error.localizedDescription)" }
+        }
     }
 }
 
@@ -138,8 +163,7 @@ struct Away: View {
         let missing = app.device.link == .helperMissing
         Panel(missing ? "Device helper not installed" : app.device.link == .searching ? "Looking for your iPhone" : "No iPhone connected") {
             if missing {
-                Text("FlynnTools talks to the iPhone through a free program called pymobiledevice3. Open Terminal and run \(HelperSetup.hasUV ? "this command" : "these two commands, in order"), then press Try again.").font(t.font(13)).foregroundStyle(t.cDim).fixedSize(horizontal: false, vertical: true)
-                ForEach(HelperSetup.steps, id: \.self) { CopyLine(text: $0) }
+                HelperPanel()
             } else { Text(BridgeError(kind: .noDevice, message: "").recovery).font(t.font(13)).foregroundStyle(t.cDim).fixedSize(horizontal: false, vertical: true) }
             Text("Live readings appear here once it connects. History, reports, the teardown and manual checks work without it.").font(t.font(13)).foregroundStyle(t.cDim)
             Button("Try again") { Task { await app.device.refreshAll() } }.buttonStyle(FTButton())
@@ -153,7 +177,7 @@ struct Bullets: View {
     var body: some View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(t.font(11.5, .semibold)).foregroundStyle(t.cDim)
+                if !title.isEmpty { Text(title).font(t.font(11.5, .semibold)).foregroundStyle(t.cDim) }
                 ForEach(items, id: \.self) { Text($0).font(t.font(12.5)).foregroundStyle(t.cText).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
             }
         }

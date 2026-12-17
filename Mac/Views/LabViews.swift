@@ -115,6 +115,8 @@ struct BatteryLab: View {
                 Panel("Temperature") { Series(points: d.compactMap { p in p.celsius.map { (p.time, $0) } }, unit: "°C", color: t.cAccent2) }
                 Panel("Current") { Series(points: d.compactMap { p in p.milliamps.map { (p.time, $0) } }, unit: "mA", color: t.cAccent2) }
             }
+            TrendPanel()
+            if !app.device.currentSamples.isEmpty { Button("Save all \(app.device.currentSamples.count.formatted()) readings as a spreadsheet") { let p = NSSavePanel(); p.allowedContentTypes = [.commaSeparatedText]; p.nameFieldStringValue = "Battery history.csv"; guard p.runModal() == .OK, let u = p.url else { return }; try? BatterySample.csv(app.device.currentSamples).write(to: u, atomically: true, encoding: .utf8) }.buttonStyle(FTButton()) }
             Panel("What cannot be read") { Text("iOS does not give the battery's manufacture date or first-use date to a Mac. Find them in Settings, Battery, Battery Health. Wireless charging figures appear only if the iPhone reports them.").font(t.font(13)).foregroundStyle(t.cDim).fixedSize(horizontal: false, vertical: true) }
         }
     }
@@ -138,9 +140,10 @@ struct ChargingLab: View {
         Page("Charging Lab", "Tests the port, cable and charger together. Swap one at a time to find the cause of a problem.") {
             CableTest()
             if s.battery == nil { Away() } else {
-                Panel("Charger now") { HStack { Fact(label: "Connected", value: s.external.map { $0 ? "Yes" : "No" }); Fact(label: "Agreed maximum", value: s.external == true ? s.battery?["adapter"]?["Watts"]?.double.map { String(format: "%.0f W", $0) } : nil); Fact(label: "Drawing", value: s.external == true ? s.battery?["power"]?["SystemPowerIn"]?.double.map { String(format: "%.1f W", $0 / 1000) } : nil); Fact(label: "Into battery", value: s.milliamps.map { String(format: "%+.0f mA", $0) }) } }
+                Panel("Charger now") { if let m = ChargeTime.minutes(s) { Text("About \(Int(m.rounded())) minutes to 80% at this rate").font(t.font(16, .semibold)).foregroundStyle(t.cText) }; HStack { Fact(label: "Connected", value: s.external.map { $0 ? "Yes" : "No" }); Fact(label: "Agreed maximum", value: s.external == true ? s.battery?["adapter"]?["Watts"]?.double.map { String(format: "%.0f W", $0) } : nil); Fact(label: "Drawing", value: s.external == true ? s.battery?["power"]?["SystemPowerIn"]?.double.map { String(format: "%.1f W", $0 / 1000) } : nil); Fact(label: "Into battery", value: s.milliamps.map { String(format: "%+.0f mA", $0) }) } }
                 ForEach(["CHG-001", "CHG-002", "CHG-003"].compactMap(Registry.check)) { CheckCard(check: $0) }
             }
+            ChargerPanel()
             Panel("Power into the battery, last 24 hours") { Series(points: app.device.currentSamples.filter { $0.time > .now.addingTimeInterval(-86400) }.compactMap { p in p.watts.map { (p.time, $0) } }, unit: "W") }
         }
     }
@@ -250,9 +253,10 @@ struct SoftwareView: View {
     var body: some View {
         let r = app.device.snap.crashes?["reports"]?.array ?? []
         let g = Dictionary(grouping: r.compactMap { $0["process"]?.string }) { $0 }.map { ($0.key, $0.value.count) }.sorted { $0.1 > $1.1 }
-        Page("Software Health", "Reports stored on the iPhone. FlynnTools reads their names and times, not their contents.") {
+        Page("Software Health", "The state of iOS, and the reports stored on the iPhone. This page reads their names and times, not their contents.") {
             if app.device.snap.crashes == nil { Away() } else {
-                ForEach(["SW-004", "SW-005", "SW-001", "SW-002", "SW-003"].compactMap(Registry.check)) { CheckCard(check: $0) }
+                ForEach(["SW-004", "SW-005", "SW-008", "SW-001", "SW-002", "SW-003", "SW-006", "SYS-001"].compactMap(Registry.check)) { CheckCard(check: $0) }
+                FirmwarePanel()
                 Panel("Stored reports by process (\(r.count))") {
                     Text("Most of these are routine analytics, not faults. A process that appears often is not proof of a problem.").font(t.font(12.5)).foregroundStyle(t.cDim)
                     ForEach(g, id: \.0) { n, c in HStack { Text(n).foregroundStyle(t.cText); Spacer(); Text("\(c)").monospacedDigit().foregroundStyle(t.cDim) }.font(t.font(12.5)) }

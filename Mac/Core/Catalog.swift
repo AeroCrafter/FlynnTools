@@ -1,51 +1,52 @@
 import Foundation
 
-/// Published facts per model. Only values with a source are listed; unknown models still work.
-struct PhoneSpec: Identifiable {
+/// Published facts per model, from Apple's own specification pages. The list itself is in Specs.swift.
+struct PhoneSpec: Identifiable, Hashable {
     var id: String { name }
-    let name: String
-    let identifiers: [String]
-    let chip: String
+    let name: String, year: Int, chip: String
     let display: String
-    let sizeMM: String?
-    let rearCameras: [String]
-    let front: String
-    let buttons: [String]
-    /// Apple's published battery design goal: share of capacity kept after this many cycles.
-    let ratedCycles: Int?
-    let sources: [String]
-    /// False for models FlynnTools only knows by name and buttons.
-    var detailed = true
-    var touchID = false
+    /// Lit area in mm, width then height. The outer screen on a folding phone.
+    let screen: [Double]
+    let inches: Double, oled: Bool
+    /// Size in mm, closed if it folds.
+    let w: Double, h: Double, d: Double
+    let grams: Int
+    let rear: [String], front: String
+    let buttons: [String], colours: [String], storage: [String]
+    let water: String?, port: String, sim: String, wireless: String?
+    /// Minutes to 50% with a fast charger, and hours of video, as Apple states them.
+    let fast: Int?, video: Int?
+    let lidar: Bool, jack: Bool, touchID: Bool, folds: Bool
+    let source: String
 
-    static let all: [PhoneSpec] = [
-        .init(name: "iPhone 15", identifiers: ["iPhone15,4"], chip: "A16 Bionic", display: "6.1-inch OLED, 2556 × 1179, 60 Hz", sizeMM: "147.6 × 71.6 × 7.80",
-              rearCameras: ["48 MP Main, 26 mm, ƒ/1.6", "12 MP Ultra Wide, 13 mm, ƒ/2.4", "2× crop from the Main sensor (not a separate camera)"], front: "12 MP TrueDepth, ƒ/1.9",
-              buttons: ["Ring/Silent switch", "Volume up", "Volume down", "Side button"], ratedCycles: 1000, sources: ["support.apple.com/111831", "apple.com/batteries/service-and-recycling"]),
-        .init(name: "iPhone 17", identifiers: ["iPhone18,3"], chip: "A19", display: "6.3-inch OLED, up to 120 Hz", sizeMM: nil,
-              rearCameras: ["48 MP Main, 26 mm, ƒ/1.6", "48 MP Ultra Wide, 13 mm", "2× crop from the Main sensor (not a separate camera)"], front: "18 MP Center Stage, ƒ/1.9",
-              buttons: ["Action button", "Volume up", "Volume down", "Side button", "Camera Control"], ratedCycles: 1000, sources: ["apple.com/iphone-17/specs"]),
-        .init(name: "iPhone 18 Pro", identifiers: ["iPhone19,2"], chip: "A20 Pro", display: "6.3-inch OLED", sizeMM: nil,
-              rearCameras: ["48 MP Main, 24 mm, variable aperture ƒ/1.48 to ƒ/4.0", "48 MP Ultra Wide", "48 MP Telephoto, 4×"], front: "18 MP",
-              buttons: ["Action button", "Volume up", "Volume down", "Side button", "Camera Control"], ratedCycles: 1000, sources: ["gsmarena.com (third party)", "Reports of iFixit's September 2026 teardown"]),
-    ]
-    static func find(_ productType: String?) -> PhoneSpec? {
-        guard let p = productType else { return nil }
-        if let s = all.first(where: { $0.identifiers.contains(p) }) { return s }
-        guard let m = PhoneModel.find(p), let b = buttons(m.name) else { return nil }
-        return PhoneSpec(name: m.name, identifiers: [p], chip: "Not listed", display: "Not listed", sizeMM: nil, rearCameras: [], front: "Not listed", buttons: b, ratedCycles: m.ratedCycles, sources: [], detailed: false, touchID: b.contains("Home button") || m.name == "iPhone Duo")
-    }
+    var rearCameras: [String] { rear }
+    var sources: [String] { [source, "apple.com/batteries/service-and-recycling"] }
+    var identifiers: [String] { var seen = Set<String>(); return PhoneModel.all.filter { $0.name == name && seen.insert($0.productType).inserted }.map(\.productType) }
+    /// Apple's published battery design goal: 80% of capacity kept after this many cycles.
+    var ratedCycles: Int { PhoneModel.all.first { $0.name == name }?.ratedCycles ?? 500 }
+    var size: String { String(format: "%g × %g × %g mm", h, w, d) }
+    var hasFaceID: Bool { !touchID }
+    var magsafe: Bool { wireless?.hasPrefix("MagSafe") == true }
+
+    static func find(_ productType: String?) -> PhoneSpec? { PhoneModel.find(productType).flatMap { m in named(m.name) } }
+    static func named(_ name: String?) -> PhoneSpec? { all.first { $0.name == name } }
     /// Where the fingerprint reader is, on models that have one.
     var fingerprintButton: String { buttons.contains("Home button") ? "Home button" : "side button" }
-    /// From support.apple.com/en-us/105103. Nil when they are not known, so nobody is asked to press one that does not exist.
-    static func buttons(_ name: String) -> [String]? {
-        let top = ["Volume up", "Volume down", "Side button"]
-        if name.hasPrefix("iPhone 8") || name.hasPrefix("iPhone SE") { return ["Ring/Silent switch"] + top + ["Home button"] }
-        if ["iPhone 15 Pro", "iPhone 15 Pro Max", "iPhone 16e", "iPhone 17e"].contains(name) { return ["Action button"] + top }
-        if ["iPhone X", "iPhone 11", "iPhone 12", "iPhone 13", "iPhone 14", "iPhone 15"].contains(where: name.hasPrefix) { return ["Ring/Silent switch"] + top }
-        if name == "iPhone Air" || ["iPhone 16", "iPhone 17", "iPhone 18"].contains(where: name.hasPrefix) { return ["Action button"] + top + ["Camera Control"] }
-        if name == "iPhone Duo" { return top + ["Camera Control"] }
-        return nil
+
+    /// Which zoom buttons to try, so every real lens gets used.
+    var lensPrompt: String {
+        guard rear.contains(where: { !$0.contains("Main") }) else { return "the screen to focus" }
+        let tele = rear.first { $0.contains("Telephoto") }, zoom = tele?.split(separator: "(").last?.split(separator: "×").first.flatMap { Int($0) }.map { "\($0)×" }
+        let all = [rear.contains { $0.contains("Ultra Wide") } ? "0.5×" : nil, "1×", tele == nil ? nil : zoom ?? "the zoom lens"].compactMap { $0 }
+        return all.dropLast().joined(separator: ", ") + " and " + all.last!
+    }
+
+    /// One fact per row, in the same order for every model, so two models can be compared side by side.
+    var facts: [(String, String)] {
+        [("Released", String(year)), ("Chip", chip), ("Screen", display), ("Size", size), ("Weight", "\(grams) g"), ("Rear cameras", rear.joined(separator: "\n")), ("Front camera", front),
+         ("Unlock", touchID ? "Touch ID, \(fingerprintButton)" : "Face ID"), ("Buttons", buttons.joined(separator: ", ")), ("Port", port + (jack ? ", headphone jack" : "")), ("SIM", sim), ("Wireless charging", wireless ?? "No"),
+         ("Fast charging", fast.map { "50% in about \($0) minutes" } ?? "Not stated"), ("Video playback", video.map { "Up to \($0) hours" } ?? "Not stated"), ("Water resistance", water ?? "None"), ("LiDAR", lidar ? "Yes" : "No"),
+         ("Storage", storage.joined(separator: ", ")), ("Colours", colours.joined(separator: ", ")), ("Battery design goal", "80% after \(ratedCycles.formatted()) cycles")]
     }
 }
 

@@ -1,5 +1,5 @@
 """Tests the device helper without a phone. pymobiledevice3 is replaced by a stand-in, so nothing here can reach one."""
-import asyncio, contextlib, importlib.util, io, json, pathlib, sys, types, unittest
+import asyncio, contextlib, datetime, importlib.util, io, json, pathlib, sys, tempfile, types, unittest
 
 PHONE = "00008120-001122334455667E"
 VALUES = {"ProductType": "iPhone15,4", "ProductVersion": "27.2", "SerialNumber": "F2LXK0ABCD", "DeviceName": "Sam's iPhone",
@@ -11,6 +11,7 @@ class Lockdown:
     async def get_value(self, domain=None, key=None): return dict(VALUES)
     async def enter_recovery(self): POWER.append("enter_recovery")
     async def close(self): pass
+    async def start_lockdown_service(self, name): raise InvalidServiceError(name)
 
 
 class Diagnostics:
@@ -24,6 +25,39 @@ class Diagnostics:
     async def sleep(self): POWER.append("sleep")
 
 
+class Service:
+    def __init__(self, _=None): pass
+    async def __aenter__(self): return self
+    async def __aexit__(self, *_): pass
+
+
+class Files(Service):
+    """A stand-in for the phone's photo and report folders."""
+    tree, short = {}, False
+    async def listdir(self, path): return sorted({k[len(path) + 1:].split("/")[0] for k in self.tree if k.startswith(path + "/")})
+    async def stat(self, path): return {"st_ifmt": "S_IFREG", "st_size": len(self.tree[path]), "st_mtime": datetime.datetime.fromtimestamp(1_700_000_000)}
+    async def fopen(self, path): self.data = io.BytesIO(self.tree[path][:10] if self.short else self.tree[path]); return 1
+    async def fread(self, _, size): return self.data.read(size)
+    async def fclose(self, _): pass
+    async def get_file_contents(self, path): return self.tree[path]
+
+
+class Crashes(Service):
+    afc = Files()
+    async def ls(self, *_, **__): return list(Files.tree)
+
+
+class Apps(Service):
+    found = {}
+    async def get_apps(self, **_): return self.found
+
+
+class Trace(Service):
+    async def syslog(self):
+        yield types.SimpleNamespace(timestamp=datetime.datetime(2026, 12, 1), filename="/System/SpringBoard", level=types.SimpleNamespace(name="ERROR"), message="from 10.0.0.1")
+        await asyncio.sleep(60)
+
+
 async def devices(): return [types.SimpleNamespace(serial=PHONE, connection_type="USB")]
 async def connect(**_): return Lockdown()
 
@@ -34,12 +68,16 @@ def stand_in(name, **parts):
 
 
 usbmux = stand_in("pymobiledevice3.usbmux", list_devices=devices)
+class InvalidServiceError(Exception): pass
+stand_in("pymobiledevice3.exceptions", InvalidServiceError=InvalidServiceError, AppNotInstalledError=type("AppNotInstalledError", (Exception,), {}))
 stand_in("pymobiledevice3", usbmux=usbmux)
 stand_in("pymobiledevice3.lockdown", create_using_usbmux=connect)
 stand_in("pymobiledevice3.services")
 stand_in("pymobiledevice3.services.crash_reports", CrashReportsManager=None)
 stand_in("pymobiledevice3.services.diagnostics", DiagnosticsService=Diagnostics)
 stand_in("pymobiledevice3.services.installation_proxy", InstallationProxyService=None)
+stand_in("pymobiledevice3.services.afc", AfcService=Files)
+stand_in("pymobiledevice3.services.os_trace", OsTraceService=Trace)
 spec = importlib.util.spec_from_file_location("ft_device", pathlib.Path(__file__).parents[1] / "Mac/Resources/ft_device.py")
 ft = importlib.util.module_from_spec(spec); spec.loader.exec_module(ft)
 
@@ -142,6 +180,53 @@ class Helper(unittest.TestCase):
 
     def test_bad_input_gets_an_error_reply(self):
         self.assertFalse(ask("nope")[0]["ok"])
+
+    def test_panic_report_keeps_only_the_cause(self):
+        body = json.dumps({"panicString": f"panic(cpu 0): userspace watchdog timeout: no successful checkins from thermalmonitord\nMissing sensor(s): PRS0 Mic1 \nUDID {PHONE} F2LXK0ABCD"})
+        Files.tree = {"/panic-full-2026-12-01-101112.000.ips": ('{"os_version":"iPhone OS 27.2 (24C100)"}\n' + body).encode(), "/Siri-2026-12-01-101113.ips": b"x"}
+        ft.CrashReportsManager = Crashes
+        reply, text = ask("panics")
+        self.assertEqual(reply["data"]["panics"], [{"time": "2026-12-01-101112", "kind": "missing-sensor", "missing": ["PRS0", "Mic1"], "process": "thermalmonitord", "os": "27.2"}])
+        for secret in (PHONE, "F2LXK0ABCD"):
+            self.assertNotIn(secret, text)
+
+    def test_panic_kinds(self):
+        self.assertEqual(ft.read_panic('{}\n{"panicString":"no successful checkins from SpringBoard (1)"}')["kind"], "watchdog")
+        self.assertEqual(ft.read_panic('{}\n{"panicString":"SMC PANIC - ASSERTION FAILED: x"}')["kind"], "assertion")
+        self.assertEqual(ft.read_panic("not json")["kind"], "other")
+
+    def test_jailbreak_signs_name_no_other_app(self):
+        Apps.found = {"com.example.bank": {}, "org.coolstar.SileoStore": {}}
+        ft.InstallationProxyService = Apps
+        reply, text = ask("jailbreak_signs")
+        self.assertEqual(reply["data"], {"apps": ["Sileo"], "afc2": False})
+        self.assertNotIn("bank", text)
+
+    def test_photos_are_listed_and_copied(self):
+        Files.tree = {"/DCIM/100APPLE/IMG_1.HEIC": b"a" * 3_000_000, "/DCIM/.MISC/x": b"z", "/DCIM/100APPLE/.hidden": b"z"}
+        self.assertEqual(ask("media_list")[0]["data"]["files"], [{"path": "/DCIM/100APPLE/IMG_1.HEIC", "size": 3_000_000, "time": 1_700_000_000}])
+        with tempfile.TemporaryDirectory() as folder:
+            to = folder + "/100APPLE/IMG_1.HEIC"
+            self.assertEqual(ask("media_copy", path="/DCIM/100APPLE/IMG_1.HEIC", to=to)[0]["data"], {"bytes": 3_000_000})
+            self.assertEqual(pathlib.Path(to).read_bytes(), b"a" * 3_000_000)
+            self.assertEqual(int(pathlib.Path(to).stat().st_mtime), 1_700_000_000)
+            self.assertEqual(ask("media_copy", path="/DCIM/100APPLE/IMG_1.HEIC", to=to)[0]["kind"], "refused")     # never replaces a file
+            Files.short = True
+            self.assertFalse(ask("media_copy", path="/DCIM/100APPLE/IMG_1.HEIC", to=folder + "/b")[0]["ok"])
+            Files.short = False
+            self.assertEqual([p.name for p in pathlib.Path(folder).iterdir()], ["100APPLE"])     # nothing half finished is left
+            for bad in ("/var/mobile/x", "/DCIM/../x"):
+                self.assertEqual(ask("media_copy", path=bad, to=folder + "/c")[0]["kind"], "refused")
+
+    def test_log_starts_drains_and_stops(self):
+        async def go():
+            out = []
+            for args in ({}, {}, {"stop": True}):
+                out.append(await ft.cmd_log(args))
+            return out
+        first, second, last = asyncio.run(go())
+        self.assertEqual([(l["process"], l["level"], l["text"]) for l in first["lines"]], [("SpringBoard", "ERROR", "from [address]")])
+        self.assertEqual((second["lines"], last["lines"], ft.LOG["task"]), ([], [], None))
 
 
 if __name__ == "__main__":

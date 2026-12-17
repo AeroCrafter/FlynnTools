@@ -9,8 +9,9 @@ struct QuickCheckupView: View {
     private var spec: PhoneSpec? { app.device.snap.spec }
 
     var body: some View {
-        Page("New Phone Checkup", "Plug the new iPhone into this Mac. FlynnTools reads what it can, then asks for a few quick actions.") {
+        Page("Phone Checkup", "Plug the iPhone into this Mac. FlynnTools reads what it can, then asks for a few quick actions.") {
             if let c = check {
+                Picker("This iPhone is", selection: Binding(get: { c.isUsed }, set: { u in if let p = phone { app.quick.change(p) { $0.used = u; $0.saved = false }; read() } })) { Text("New").tag(false); Text("Used").tag(true) }.pickerStyle(.segmented).fixedSize().help("A used phone may have an older battery, but must not be locked to someone else.")
                 verdict(c)
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: 16) { hands(c).frame(minWidth: 380); VStack(spacing: 16) { automatic(c); phoneApp(c) }.frame(minWidth: 320) }
@@ -33,7 +34,7 @@ struct QuickCheckupView: View {
         app.quick.change(p) { $0.answer(a.id, ok) }
         guard let c = check, !c.saved, [.keep, .sendBack].contains(c.verdict(spec).advice), app.device.isConnected else { return }
         app.quick.change(p) { $0.saved = true }
-        Task { if await app.scan(.standard, title: "New Phone Checkup: \(c.verdict(spec).advice.rawValue)", extra: c.results(spec)) == nil { app.quick.change(p) { $0.saved = false } } }
+        Task { if await app.scan(.standard, title: "Phone Checkup: \(c.verdict(spec).advice.title(used: c.isUsed))", extra: c.results(spec)) == nil { app.quick.change(p) { $0.saved = false } } }
     }
 
     private func verdict(_ c: QuickCheck) -> some View {
@@ -43,7 +44,7 @@ struct QuickCheckupView: View {
             HStack(alignment: .top, spacing: 14) {
                 Image(systemName: icon).font(.system(size: 30)).foregroundStyle(color).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(v.advice.rawValue).font(t.font(21, .semibold)).foregroundStyle(t.cText)
+                    Text(v.advice.title(used: c.isUsed)).font(t.font(21, .semibold)).foregroundStyle(t.cText)
                     ForEach(v.reasons, id: \.self) { Text($0).font(t.font(13)).foregroundStyle(t.cDim).fixedSize(horizontal: false, vertical: true) }
                 }
                 Spacer(minLength: 0)

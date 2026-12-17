@@ -118,7 +118,8 @@ enum Registry {
               needs: "Connection", units: "codes", pass: "Codes match the catalogue", warn: "Not scored", fail: "Codes contradict each other", basis: "The hardware list in pymobiledevice3. FlynnTools has confirmed the iPhone 15 entry on a real phone; the others are not yet confirmed.", related: ["DEV-002"], maturity: .validated) { s in
             guard let p = s.info?["ProductType"]?.string, let b = s.info?["HardwareModel"]?.string, let c = s.info?["HardwarePlatform"]?.string else { return missing("hardware codes") }
             guard let k = PhoneModel.find(p) else { return Outcome(state: .inconclusive, detected: "\(p), \(b), \(c). No verified reference for this model yet.", evidence: [p, b, c], next: "Compare the model with Settings, General, About. You can add your model: see CONTRIBUTING.md.") }
-            let ok = k.board == b && k.platform == c
+            // Some older models came with one of two boards. The letter before a chip number varies between lists, so only the number counts.
+            let ok = PhoneModel.all.contains { $0.productType == p && $0.board.uppercased() == b.uppercased() && $0.platform.dropFirst() == c.dropFirst() }
             let seen = DeviceReference.find(p) != nil      // the list itself is confirmed only for models read from a real phone
             return Outcome(state: ok ? .passed : seen ? .failed : .investigate, detected: ok ? "\(k.name). Model, board and chip codes all agree." : "The hardware codes do not match an \(k.name).", evidence: ["ProductType = \(p)", "HardwareModel = \(b)", "HardwarePlatform = \(c)"], alternatives: ok || seen ? [] : ["The list may be wrong for this model, which FlynnTools has not tried on a real phone"], confidence: seen ? .high : .moderate, technician: !ok, next: ok ? "No action needed." : "Have a technician inspect the phone.")
         },
@@ -143,6 +144,21 @@ enum Registry {
               needs: "Connection", units: "profiles", pass: "None", warn: "Not scored", fail: "Never fails", basis: "A count cannot show whether a profile is wanted, so one or more needs your judgement.", related: ["SW-002"], maturity: .validated) { s in
             guard let n = s.management?["profileCount"]?.int else { return missing("a profile list") }
             return Outcome(state: n == 0 ? .passed : .manual, detected: n == 0 ? "No profiles installed." : "\(n) profile\(n == 1 ? "" : "s") installed.", evidence: ["Profile count = \(n)"], alternatives: n == 0 ? [] : ["Carrier, VPN, school or developer profiles are common"], confidence: .high, next: n == 0 ? "No action needed." : "Open Settings, General, VPN & Device Management and confirm you recognise \(n == 1 ? "it" : "each one").")
+        },
+        .init(id: "SW-006", name: "Signs of a jailbreak", category: "Software", component: "board", purpose: "Looks for known jailbreak apps and for full file access over the cable.", plain: "Whether someone has removed the phone's built-in protections.",
+              needs: "Connection", units: "signs", pass: "None found", warn: "Not scored", fail: "Never fails", basis: "A list of known app identifiers kept by FlynnTools. A normal iPhone always refuses full file access.", related: ["SW-003"], maturity: .experimental) { s in
+            guard let j = s.signs, j["apps"]?.array != nil else { return missing("its app list") }
+            let f = JailbreakSigns(j)
+            return Outcome(state: f.found ? .investigate : .passed, detected: f.summary, evidence: f.apps + ["Full file access: \(f.extraFileAccess ? "open" : "refused")"], alternatives: f.found ? ["Some tools, such as TrollStore, can be installed without a full jailbreak"] : [], confidence: f.found ? .high : .low, next: f.found ? "If you did not do this yourself, back up and restore the iPhone in Finder before using it." : "No action needed.")
+        },
+        .init(id: "SW-008", name: "iOS is current", category: "Software", component: "board", purpose: "Compares iOS with the newest version FlynnTools knows for this model.", plain: "Updates fix security holes that are already being used.",
+              needs: "Connection", units: "version", pass: "Newest, or the newest is under 60 days old", warn: "Behind for more than 60 days", fail: "Never fails", basis: "Release dates from AppleDB, collected \(IOSRelease.collected). Waiting 60 days is a FlynnTools choice.", related: ["SW-001"], maturity: .validated) { s in
+            guard let p = s.info?["ProductType"]?.string, let v = s.info?["ProductVersion"]?.string else { return missing("its iOS version") }
+            guard let n = IOSRelease.newest(for: [p]) else { return Outcome(state: .inconclusive, detected: "iOS \(v). FlynnTools has no version list for this model.", evidence: [v]) }
+            let behind = IOSRelease.list(for: [p]).filter { Version($0.version) > Version(v) }, first = behind.compactMap(\.date).min()
+            let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+            let days = first.flatMap(f.date(from:)).map { Int(Date.now.timeIntervalSince($0) / 86400) } ?? 0
+            return Outcome(state: behind.isEmpty || days <= 60 ? .passed : .minor, detected: behind.isEmpty ? "iOS \(v) is the newest FlynnTools knows of." : "iOS \(v) is installed. iOS \(n.version) is out\(days > 0 ? ", and this phone has been behind for \(days) days" : "").", evidence: ["Installed \(v)", "Newest known \(n.version)"], confidence: .high, next: behind.isEmpty ? "No action needed." : "Back up, then use Settings, General, Software Update.")
         },
         .init(id: "SW-004", name: "Kernel panic reports", category: "Stability", component: "board", purpose: "Looks for records of whole-phone crashes.", plain: "Whether the phone has been restarting by itself.",
               needs: "Connection", units: "reports", pass: "None stored", warn: "One stored", fail: "Never fails on a count", basis: "Panics are written when iOS stops unexpectedly. Any repeat is worth investigating; there is no published limit.", related: ["SW-005"], maturity: .validated) { s in

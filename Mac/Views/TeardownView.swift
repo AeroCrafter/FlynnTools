@@ -8,8 +8,10 @@ import SceneKit
         var angles: (Double, Double) { switch self { case .hero: (0.6, 0.28); case .front: (0.0001, 0); case .back: (.pi, 0); case .left: (-.pi/2, 0); case .right: (.pi/2, 0); case .top: (0.0001, 1.45); case .bottom: (0.0001, -1.45) } }
     }
     var shape = PhoneShape.fifteen
-    var finish = PhoneAssembly.finishes(.fifteen)[0]
+    @ObservationIgnored var picked = false          // you chose a model, so it is not swapped for the connected one
+    var finish = PhoneAssembly.finishes(PhoneShape.fifteen.spec)[0]
     private(set) var parts: [TeardownPart] = []
+    @ObservationIgnored private var pending: [TeardownPart] = []
     private(set) var ready = false
     private(set) var loaded = 0.0
     var selected: String? { didSet { if oldValue != selected { refocus() } } }
@@ -48,6 +50,7 @@ import SceneKit
     @ObservationIgnored var accent = NSColor.systemBlue
     @ObservationIgnored var badge: (TeardownPart) -> String? = { _ in nil }
     @ObservationIgnored private var built = ""
+    @ObservationIgnored private var builtModel = ""
 
     init() { scene.rootNode.addChildNode(camera); key = scene.rootNode.childNode(withName: "Key light", recursively: false) }
 
@@ -55,9 +58,9 @@ import SceneKit
         let want = shape.name + finish.name
         guard built != want else { wake(); return }
         built = want; generation += 1; let mine = generation
-        var s = shape; s.frame = finish.frame; s.back = finish.back
-        let list = PhoneAssembly.parts(s), sameModel = parts.map(\.id) == list.map(\.id) && !nodes.isEmpty
-        let todo = sameModel ? list.filter { ["frame", "back"].contains($0.id) } : list
+        let s = PhoneShape(shape.spec, finish: finish), list = PhoneAssembly.parts(s), sameModel = builtModel == s.name && !parts.isEmpty
+        builtModel = s.name; pending = list
+        let todo = sameModel ? list.filter { ["frame", "back", "display"].contains($0.id) } : list
         if !sameModel { ready = false; selected = nil; nodes.values.forEach { $0.removeFromParentNode() }; nodes = [:]; parts = []; heights = [:]; callouts.items = [] }
         loaded = 0
         Task.detached(priority: .userInitiated) {
@@ -110,7 +113,7 @@ import SceneKit
         let t = Self.ease((expansion - p.order * 0.45) / 0.55)
         return SIMD3(p.home.x + p.away.x * t, p.home.y + p.away.y * t, p.home.z + p.away.z * t)
     }
-    private func place() { for p in (parts.isEmpty ? PhoneAssembly.parts(shape) : parts) { let o = offset(p); nodes[p.id]?.position = SCNVector3(o.x, o.y, o.z) } }
+    private func place() { for p in (parts.isEmpty ? pending : parts) { let o = offset(p); nodes[p.id]?.position = SCNVector3(o.x, o.y, o.z) } }
     private func centre(_ id: String) -> (SIMD3<Double>, Double)? {
         guard let n = nodes[id], let (a, b) = boxes[id] else { return nil }
         return (SIMD3(n.position.x + (a.x + b.x)/2, n.position.y + (a.y + b.y)/2, n.position.z + (a.z + b.z)/2), hypot(hypot(b.x - a.x, b.y - a.y), b.z - a.z))
@@ -141,8 +144,8 @@ import SceneKit
         for i in 0..<3 { close(&focus[i], goal[i], 0.02) }
         for (id, n) in nodes {
             let others = selected != nil && id != selected
-            var o = others ? (isolate || ["display", "back"].contains(id) ? 0 : 0.12) : 1.0   // the covers would sit in front of the part
-            if xray, selected == nil, ["display", "back", "frame"].contains(id) { o = 0.16 }
+            var o = others ? (isolate || ["display", "back", "outer"].contains(id) ? 0 : 0.12) : 1.0   // the covers would sit in front of the part
+            if xray, selected == nil, ["display", "back", "frame", "outer"].contains(id) { o = 0.16 }
             var v = Double(n.opacity); close(&v, o, 0.004); n.opacity = v; n.isHidden = v < 0.01; n.castsShadow(v > 0.6)
         }
         let d = distance, cp = cos(pitch)
@@ -277,12 +280,12 @@ struct TeardownView: View {
             side.frame(width: 288)
         }
         .background { t.cBackground }      // the closure form stays out of the title bar area
-        .onAppear { if let s = PhoneShape.all.first(where: { $0.name == app.device.snap.spec?.name }) { if stage.shape.name != s.name { choose(s) } }; paint(); stage.load() }
+        .onAppear { if let w = app.wantedModel, let s = PhoneShape.all.first(where: { $0.name == w }) { app.wantedModel = nil; stage.picked = true; choose(s) } else if let s = PhoneShape.all.first(where: { $0.name == app.device.snap.spec?.name }) { if stage.shape.name != s.name, !stage.picked { choose(s) } }; paint(); stage.load() }
         .onChange(of: t) { paint(); stage.wake() }
         .onChange(of: app.results.count) { stage.wake() }
     }
 
-    private func choose(_ s: PhoneShape) { stage.shape = s; stage.finish = PhoneAssembly.finishes(s)[0]; stage.load() }
+    private func choose(_ s: PhoneShape) { stage.shape = s; stage.finish = PhoneAssembly.finishes(s.spec)[0]; stage.load() }
     private func paint() {
         stage.scene.background.contents = Mat.color(t.background); stage.ink = Mat.color(t.text); stage.dim = Mat.color(t.dim); stage.accent = Mat.color(t.accent)
         stage.badge = { part in worst(part).map(\.rawValue) }
@@ -308,8 +311,10 @@ struct TeardownView: View {
             Slider(value: Binding(get: { stage.expansion }, set: { stage.setExpansion($0) }), in: 0...1).frame(width: 130).disabled(!stage.ready).help("Set how far the parts are separated").accessibilityLabel("Separation")
             Menu { ForEach(TeardownStage.Preset.allCases, id: \.self) { p in Button(p.rawValue) { stage.look(p) } } } label: { Label("View", systemImage: "view.3d") }.menuStyle(.borderlessButton).fixedSize()
             Menu {
-                Picker("Model", selection: Binding(get: { stage.shape.name }, set: { n in if let s = PhoneShape.all.first(where: { $0.name == n }) { choose(s) } })) { ForEach(PhoneShape.all, id: \.name) { Text($0.name).tag($0.name) } }
-                Picker("Colour", selection: Binding(get: { stage.finish.name }, set: { n in if let f = PhoneAssembly.finishes(stage.shape).first(where: { $0.name == n }) { stage.finish = f; stage.load() } })) { ForEach(PhoneAssembly.finishes(stage.shape)) { Text($0.name).tag($0.name) } }
+                Picker("Model", selection: Binding(get: { stage.shape.name }, set: { n in if let s = PhoneShape.all.first(where: { $0.name == n }) { stage.picked = true; choose(s) } })) {
+                    ForEach(Array(Set(PhoneShape.all.map(\.spec.year))).sorted(by: >), id: \.self) { y in SwiftUI.Section(String(y)) { ForEach(PhoneShape.all.filter { $0.spec.year == y }, id: \.name) { Text($0.name).tag($0.name) } } }
+                }
+                Picker("Colour", selection: Binding(get: { stage.finish.name }, set: { n in if let f = PhoneAssembly.finishes(stage.shape.spec).first(where: { $0.name == n }) { stage.finish = f; stage.load() } })) { ForEach(PhoneAssembly.finishes(stage.shape.spec)) { Text($0.name).tag($0.name) } }
             } label: { Label("Phone", systemImage: "iphone.gen3") }.menuStyle(.borderlessButton).fixedSize()
             toggle("Labels", "tag", $stage.labels); toggle("See-through", "circle.lefthalf.filled", $stage.xray); toggle("Turntable", "arrow.triangle.2.circlepath", $stage.spin)
         }
@@ -337,9 +342,7 @@ struct TeardownView: View {
                 }.buttonStyle(.plain)
                 Rectangle().fill(t.cLine).frame(height: 1)
             }
-            Text(stage.shape.internals
-                 ? "This is a hand-built reconstruction. The outside follows Apple's published size. Parts inside are placed and shaped for recognition, and their markings are illustrative."
-                 : "Only the outside of the \(stage.shape.name) is modelled. There is no reliable source for its internal layout yet, so the inside is left out, not guessed. Small proportions are approximate.")
+            Text("This is a hand-built reconstruction. The outside and the screen follow Apple's published sizes, and the parts listed are ones this model has. Where they sit inside, their shapes and their markings are illustrative" + (stage.shape.name == "iPhone 15" ? "." : ", and simpler than on our iPhone 15 model."))
                 .font(t.font(11.5)).foregroundStyle(t.cDim).fixedSize(horizontal: false, vertical: true).padding(.top, 14)
             Text("Drag to turn, Shift-drag to slide, scroll to zoom, click a part to open it.").font(t.font(11.5)).foregroundStyle(t.cDim).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
         }

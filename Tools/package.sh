@@ -14,7 +14,7 @@ V=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" Mac/Info.plist
 T=$(mktemp -d)
 ditto build/FlynnTools.app $T/FlynnTools.app
 ln -s /Applications $T/Applications
-cp LICENSE $T/
+cp LICENSE docs/THIRD-PARTY.md $T/
 hdiutil create -quiet -ov -volname "FlynnTools $V" -srcfolder $T -format UDZO build/FlynnTools-$V.dmg
 hdiutil verify -quiet build/FlynnTools-$V.dmg
 cd build

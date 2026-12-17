@@ -111,7 +111,7 @@ struct FTInspection:Codable,Identifiable {
         return "KEEP appears reasonable for checked functions only." + (missed.isEmpty ? "" : " Not checked: "+missed.joined(separator:", "))
     }
     var report:String {
-        var lines = ["FlynnTools • New Phone Checkup",model.rawValue,created.formatted(),"Manual observations only · "+verdict]
+        var lines = ["FlynnTools • Phone Checkup",model.rawValue,created.formatted(),"Manual observations only · "+verdict]
         for s in steps {
             lines.append("\n"+s.id)
             if let records = log[s.id] { for r in records { lines.append(r.time.formatted()+" · "+r.outcome.rawValue+" "+r.note+" "+(r.evidence ?? "")) } }

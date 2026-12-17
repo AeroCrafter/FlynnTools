@@ -19,7 +19,7 @@ struct CheckupView: View {
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:18) {
-                Label("New Phone Checkup",systemImage:"checklist.checked").font(.title2.bold())
+                Label("Phone Checkup",systemImage:"checklist.checked").font(.title2.bold())
                 Text("Inspect before migrating your data. Some checks require setup, a plan or accessories. These are your observations. Skip anything unavailable or unsafe.").foregroundStyle(.secondary)
                 if !issue.isEmpty { Text(issue).foregroundStyle(.orange) }
                 HStack {

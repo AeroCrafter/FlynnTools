@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Runs the teardown checks off screen and saves its pictures to build/ui. Other pages need checking in the running app. History goes to a temporary folder.
+# Runs the teardown checks off screen and saves its pictures to build/ui. Tools/pages.sh draws the other pages. History goes to a temporary folder.
 set -e
 cd "${0:a:h}/.."; source Tools/flags.sh; mkdir -p build/ui build/uitest.app/Contents/MacOS build/uitest.app/Contents/Resources
 ( ft_lock; swiftc $FT_FLAGS ${FT_OPT:--Onone} Mac/App.swift Mac/Core/*.swift Mac/Views/*.swift Mac/Models/*.swift Mac/Models/Parts/*.swift Shared/Checkup.swift Shared/CheckupView.swift Tests/UISnapshots.swift -o build/uitest.app/Contents/MacOS/uitest )

@@ -40,7 +40,7 @@ Checks that repeat another check, or exist only to raise the count, are not acce
 ./Tools/build.sh
 ```
 
-`./Tools/ui.sh` checks the teardown. Look at any other page you change in the running app, in a light and a dark theme.
+`./Tools/ui.sh` checks the teardown, `./Tools/models.sh` draws all 47 models and looks for parts that stick out, and `./Tools/pages.sh` draws every other page to `build/pages`. Those pictures show your own iPhone's readings, so do not attach them to an issue without looking.
 
 ## iPhone app
 
@@ -54,6 +54,14 @@ FT_COMPANION_ID = com.example.flynntools
 The Mac reads results from `au.flynntools.companion`. If you change the identifier, set the same one in `COMPANION` in `Mac/Resources/ft_device.py` while you test, and leave that out of your pull request.
 
 Run `xcodegen` to make the Xcode project, or `./Tools/phone.sh "iPhone name"` to build and install.
+
+## Generated files
+
+`Mac/Core/Models.swift` comes from `Tools/models.py`, `Specs.swift` from `Tools/specs.py` and `JailbreakData.swift` from `Tools/jailbreaks.py`. Change the script, not the file.
+
+## Releases
+
+`./Tools/package.sh` makes the disk image and `./Tools/sign.sh` signs it for the updater. Only the maintainer holds the signing key. A release needs the `.dmg`, `.dmg.sha256` and `.dmg.sig` files.
 
 ## Pull requests
 

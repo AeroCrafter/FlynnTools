@@ -9,9 +9,11 @@ enum ClaudeParts {
 
     // MARK: Battery
 
-    static func battery(w: CGFloat = 43, h: CGFloat = 84, d: CGFloat = 3.9) -> SCNNode {
+    static func battery(w: CGFloat = 43, h: CGFloat = 84, d: CGFloat = 3.9, foot: CGFloat = 0) -> SCNNode {
         let n = SCNNode(); n.name = "Battery"
         let pouch = Mat.pbr(0x141517, metal: 0.25, rough: 0.5, coat: 0.15); pouch.normal.contents = Tex.grain; pouch.normal.intensity = 0.1
+        // Phones with a short board use an L-shaped battery that reaches under it.
+        if foot > 0 { Kit.extrude(Kit.squircle(22, foot, 2.4, cx: w/2 + 10.6, cy: -h/2 + foot/2 + 1.6), d, chamfer: 0.95, pouch, in: n); Kit.box(4, foot - 4, d * 0.7, pouch, x: w/2, y: -h/2 + foot/2 + 1.6, r: 0.3, in: n) }
         // Soft pillowed cell with folded side seams
         Kit.extrude(Kit.squircle(w - 1.6, h - 5, 2.4, cy: -1), d, chamfer: 0.95, pouch, in: n)
         for s: CGFloat in [-1, 1] {
@@ -37,9 +39,9 @@ enum ClaudeParts {
             while x < 690 { let bw = 3 + r.next() * 8; c.fill(CGRect(x: x, y: 130, width: bw, height: 92)); x += bw + 3 + r.next() * 7 }
             put("NOT A SERIAL NUMBER", 66, 84, 27)
         }
-        Kit.decal(label, w - 7, (w - 7) * 1240 / 760, x: 0, y: -3, z: d/2 + 0.02, rough: 0.42, in: n)
+        let lw = min(w - 7, (h - 14) * 760 / 1240); Kit.decal(label, lw, lw * 1240 / 760, x: 0, y: -3, z: d/2 + 0.02, rough: 0.42, in: n)
         // Adhesive pull tabs
-        for i in 0..<4 { Kit.ribbon([(-13.5 + CGFloat(i) * 9, -h/2 + 4, -d/2 - 0.02), (-13.5 + CGFloat(i) * 9, -h/2 + 0.6, -d/2 + 0.2), (-13.5 + CGFloat(i) * 9, -h/2 - 0.8, -0.4), (-13.5 + CGFloat(i) * 9, -h/2 + 0.4, 0.9)], width: 5.4, thickness: 0.12, Mat.pbr(i % 2 == 0 ? 0xE9E9E6 : 0x1A1A1A, metal: 0, rough: 0.55), in: n) }
+        for i in 0..<4 where 13.5 < w/2 - 2 || (i > 0 && i < 3) { Kit.ribbon([(-13.5 + CGFloat(i) * 9, -h/2 + 4, -d/2 - 0.02), (-13.5 + CGFloat(i) * 9, -h/2 + 0.6, -d/2 + 0.2), (-13.5 + CGFloat(i) * 9, -h/2 - 0.8, -0.4), (-13.5 + CGFloat(i) * 9, -h/2 + 0.4, 0.9)], width: 5.4, thickness: 0.12, Mat.pbr(i % 2 == 0 ? 0xE9E9E6 : 0x1A1A1A, metal: 0, rough: 0.55), in: n) }
         Kit.ribbon([(w/2 - 7, h/2 - 2, 0.3), (w/2 - 4, h/2 - 2.4, 0.7), (w/2 + 1.5, h/2 - 3, 1.0), (w/2 + 5, h/2 - 3, 0.9)], width: 4.2, Mat.blackFlex, across: SCNVector3(0, 1, 0), in: n)
         Kit.extrude(Kit.roundedRect(4.6, 7, 0.6, cx: w/2 + 6.4, cy: h/2 - 3), 0.35, chamfer: 0.07, Mat.steel, z: 1.05, in: n)
         Kit.connector(5.6, 2.6, pins: 8, x: w/2 + 6.4, y: h/2 - 3, z: 0.85, faceUp: false, turned: true, in: n)
@@ -197,8 +199,8 @@ enum ClaudeParts {
 
     // MARK: MagSafe
 
-    static func magSafe() -> SCNNode {
-        let n = SCNNode(); n.name = "MagSafe coil and magnets"
+    static func magSafe(magnets: Bool = true) -> SCNNode {
+        let n = SCNNode(); n.name = magnets ? "MagSafe coil and magnets" : "Wireless charging coil"
         Kit.extrude(Kit.circle(23), 0.22, Mat.graphite, z: 0.28, name: "Shield", in: n)
         for i in 0..<15 {
             let t = SCNTorus(ringRadius: 10.4 + CGFloat(i) * 0.78, pipeRadius: 0.35); t.ringSegmentCount = 140; t.pipeSegmentCount = 12; t.materials = [Mat.copper]
@@ -206,14 +208,77 @@ enum ClaudeParts {
         }
         // Alignment ring, open at the bottom for the coil leads
         let magnet = Mat.pbr(0x8F9296, metal: 1, rough: 0.28)
-        for i in 0..<18 {
+        for i in 0..<(magnets ? 18 : 0) {
             let a0 = CGFloat(i) * 17.6 - 68, a1 = a0 + 16.7, p = NSBezierPath(); p.flatness = 0.02
             p.appendArc(withCenter: .zero, radius: 27.6, startAngle: a0, endAngle: a1); p.appendArc(withCenter: .zero, radius: 24.1, startAngle: a1, endAngle: a0, clockwise: true); p.close()
             Kit.extrude(p, 0.62, chamfer: 0.1, magnet, in: n)
         }
-        Kit.extrude(Kit.cut(Kit.roundedRect(5.4, 17, 1.6, cy: -36), [Kit.roundedRect(3, 14.6, 0.9, cy: -36)]), 0.6, chamfer: 0.1, magnet, name: "Orientation magnet", in: n)
+        if magnets { Kit.extrude(Kit.cut(Kit.roundedRect(5.4, 17, 1.6, cy: -36), [Kit.roundedRect(3, 14.6, 0.9, cy: -36)]), 0.6, chamfer: 0.1, magnet, name: "Orientation magnet", in: n) }
         for s: CGFloat in [-1, 1] { Kit.ribbon([(s * 1, -21, 0), (s * 1.4, -24, 0.35), (s * 4.4, -27, 0.4), (s * 4.6, -30, 0.4)], width: 0.8, thickness: 0.3, Mat.copper, in: n) }
         Kit.extrude(Kit.roundedRect(13, 3.4, 0.6, cx: 0, cy: -29.4), 0.2, Mat.blackFlex, z: 0.45, in: n)
+        return n
+    }
+
+    // MARK: Parts only some models have
+
+    static func frontCamera() -> SCNNode {
+        let n = SCNNode(); n.name = "Front camera and ear speaker"
+        Kit.extrude(Kit.roundedRect(16, 5.4, 1, cx: 3), 2.2, chamfer: 0.25, Mat.blackMatte, name: "Ear speaker", in: n); Kit.extrude(Kit.roundedRect(10.4, 1.4, 0.6, cx: 3), 0.14, Mat.darkSteel, z: 1.15, in: n)
+        Kit.extrude(Kit.roundedRect(6.2, 6.2, 0.7, cx: -10.6), 2.6, chamfer: 0.2, Mat.nickel, z: -0.2, name: "Front camera", in: n); let a = at(-10.6, 0, n)
+        _ = Kit.lathe([(2.5, 1.0), (2.5, 1.5), (2.2, 1.7), (1.7, 1.7), (1.5, 1.4), (1.1, 1.2)], segments: 80, Mat.anodised, in: a); _ = Kit.lathe((0...14).map { i in let q = CGFloat(i)/14; return (1.4 * q, 1.45 - 0.2 * q * q) }, segments: 60, Mat.glass(0x6F8FD0, alpha: 0.35), in: a); _ = Kit.lathe([(1.5, 1.15), (0, 1.15)], segments: 48, Mat.pbr(0x05060A, metal: 0.1, rough: 0.15, coat: 1), in: a)
+        Kit.extrude(Kit.roundedRect(3, 2.2, 0.3, cx: -4.6, cy: -4.4), 0.8, chamfer: 0.1, Mat.connector, name: "Light and proximity sensor", in: n)
+        Kit.ribbon([(-10.6, -2.6, -0.8), (-9, -5, -1.1), (-7, -8, -1.5), (-7, -12, -1.6)], width: 4.4, Mat.polyimide, in: n); Kit.connector(5.4, 2.2, pins: 13, x: -7, y: -13, z: -1.6, faceUp: false, in: n)
+        return n
+    }
+
+    static func homeButton() -> SCNNode {
+        let n = SCNNode(); n.name = "Home button and Touch ID"
+        _ = Kit.lathe([(5.4, 0), (5.4, 0.9), (5.0, 1.1), (4.7, 1.1)], segments: 96, Mat.steel, name: "Detection ring", in: n); _ = Kit.lathe([(4.7, 1.05), (0, 0.95)], segments: 72, Mat.pbr(0x111114, metal: 0, rough: 0.15, coat: 1), name: "Sensor cover", in: n)
+        Kit.extrude(Kit.squircle(12.4, 11.6, 2.4), 0.8, chamfer: 0.14, Mat.blackSatin, z: -0.4, in: n); Kit.extrude(Kit.roundedRect(6.4, 6.4, 0.4), 0.5, Mat.pbr(0x15161A, metal: 0.1, rough: 0.3, coat: 0.4), z: -0.95, name: "Fingerprint chip", in: n)
+        for s: CGFloat in [-1, 1] { Kit.extrude(Kit.cut(Kit.roundedRect(3.4, 4, 1, cx: s * 7.4), [Kit.circle(0.7, cx: s * 7.8)]), 0.35, chamfer: 0.06, Mat.steel, z: -0.5, in: n); Kit.screw(1, x: s * 7.8, y: 0, z: -0.1, in: n) }
+        Kit.ribbon([(-3, 5, -0.8), (-6, 7.4, -1.0), (-12, 8.6, -1.2), (-17, 8.6, -1.3)], width: 3, Mat.blackFlex, across: SCNVector3(0.3, 1, 0), in: n); Kit.connector(4.4, 2, pins: 9, x: -18.4, y: 8.6, z: -1.4, faceUp: false, in: n)
+        return n
+    }
+
+    static func motor() -> SCNNode {
+        let n = SCNNode(); n.name = "Vibration motor"
+        Kit.extrude(Kit.squircle(13.4, 7.6, 1), 3.1, chamfer: 0.2, Mat.steel, in: n); Kit.extrude(Kit.roundedRect(9, 4.4, 0.5), 0.12, Mat.nickel, z: 1.6, in: n)
+        for s: CGFloat in [-1, 1] { Kit.extrude(Kit.cut(Kit.roundedRect(3, 3.6, 0.9, cx: s * 7.4), [Kit.circle(0.7, cx: s * 7.7)]), 0.4, chamfer: 0.06, Mat.steel, z: -0.6, in: n); Kit.screw(1.05, x: s * 7.7, y: 0, z: -0.2, in: n); Kit.box(1, 0.5, 0.6, Mat.gold, x: s * 2, y: 4, z: -0.8, in: n) }
+        return n
+    }
+
+    static func lightning() -> SCNNode {
+        let n = SCNNode(); n.name = "Lightning port"
+        let port = SCNNode(); port.eulerAngles.x = .pi / 2; n.addChildNode(port)
+        Kit.extrude(Kit.cut(Kit.roundedRect(8.2, 3.1, 1), [Kit.roundedRect(7, 1.9, 0.8)]), 7, chamfer: 0.12, Mat.blackMatte, in: port); Kit.extrude(Kit.roundedRect(7, 1.9, 0.8), 0.6, Mat.connector, z: -3, in: port)
+        for i in 0..<8 { Kit.box(0.42, 0.12, 3.6, Mat.gold, x: -2.45 + CGFloat(i) * 0.7, y: 0.82, z: 0.4, r: 0.02, in: port) }
+        for s: CGFloat in [-1, 1] { Kit.box(0.3, 1, 2, Mat.steel, x: s * 3.6, z: 1, r: 0.1, in: port); Kit.extrude(Kit.cut(Kit.roundedRect(3.6, 4, 0.7, cx: s * 6), [Kit.circle(0.75, cx: s * 6.4)]), 0.5, chamfer: 0.08, Mat.steel, z: 0.9, in: n); Kit.screw(1.1, x: s * 6.4, y: 0, z: 1.3, in: n) }
+        Kit.ribbon([(0, 3.2, -0.6), (0, 5, -1.1), (-3, 7.4, -1.5), (-10, 8.6, -1.6), (-15, 8.8, -1.6)], width: 5, Mat.blackFlex, across: SCNVector3(0.35, 1, 0), in: n)
+        for s: CGFloat in [-1, 1] { Kit.extrude(Kit.roundedRect(3.1, 2.4, 0.4, cx: s * 10, cy: -1.4), 1.1, chamfer: 0.12, Mat.gold, z: 0.2, name: "Microphone", in: n); Kit.box(2.6, 1.8, 0.12, Mat.blackFlex, x: s * 7.8, y: -0.4, z: -0.5, in: n) }
+        return n
+    }
+
+    static func jack() -> SCNNode {
+        let n = SCNNode(); n.name = "Headphone jack"
+        let t = SCNNode(); t.eulerAngles.x = .pi / 2; n.addChildNode(t)
+        Kit.extrude(Kit.cut(Kit.roundedRect(6.4, 4.9, 1), [Kit.circle(1.75)]), 13.6, chamfer: 0.2, Mat.blackMatte, in: t)
+        for i in 0..<4 { Kit.box(1.3, 0.3, 1.6, Mat.gold, x: -2.2 + CGFloat(i % 2) * 4.4, y: 2.5, z: -4.4 + CGFloat(i) * 2.8, r: 0.05, in: t) }
+        Kit.extrude(Kit.cut(Kit.circle(2.5), [Kit.circle(1.8)]), 0.5, chamfer: 0.1, Mat.pbr(0xB4552F, metal: 0, rough: 0.6), z: 6.9, name: "Seal", in: t)
+        return n
+    }
+
+    static func lidar() -> SCNNode {
+        let n = SCNNode(); n.name = "LiDAR scanner"; let a = SCNNode(); a.eulerAngles.y = .pi; n.addChildNode(a)
+        Kit.extrude(Kit.roundedRect(7.4, 6.2, 0.8), 1.7, chamfer: 0.2, Mat.nickel, z: -0.6, in: a)
+        for (x, c) in [(CGFloat(-1.7), 0x28131C), (1.7, 0x101623)] { _ = Kit.lathe([(1.5, 0.2), (1.5, 0.8), (1.25, 0.9), (1.2, 0.7), (0, 0.65)], segments: 50, Mat.pbr(c, metal: 0.4, rough: 0.1, coat: 1), in: at(x, 0, a)) }
+        Kit.ribbon([(0, -3, -1), (0, -5, -1.2), (0, -8, -1.3), (0, -10.4, -1.3)], width: 3.2, Mat.polyimide, in: a); Kit.connector(4, 2, pins: 8, x: 0, y: -11, z: -1.3, faceUp: false, in: a)
+        return n
+    }
+
+    static func vapour(_ w: CGFloat, _ h: CGFloat) -> SCNNode {
+        let n = SCNNode(); n.name = "Vapour chamber"
+        Kit.extrude(Kit.polygon([(-w/2, h/2), (w/2, h/2), (w/2, -h * 0.15), (w * 0.1, -h * 0.15), (w * 0.1, -h/2), (-w/2, -h/2)], radius: 3), 0.5, chamfer: 0.12, Mat.copper, in: n)
+        for i in 0..<5 { for j in 0..<4 { _ = Kit.lathe([(0.9, 0.27), (0.7, 0.24), (0, 0.23)], segments: 24, Mat.darkSteel, in: at(-w * 0.36 + CGFloat(i) * w * 0.18, h * 0.4 - CGFloat(j) * h * 0.14, n)) } }
         return n
     }
     private static func at(_ x: CGFloat, _ y: CGFloat, _ p: SCNNode) -> SCNNode { let n = SCNNode(); n.position = SCNVector3(x, y, 0); p.addChildNode(n); return n }

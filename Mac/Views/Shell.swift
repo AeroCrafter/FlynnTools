@@ -30,7 +30,7 @@ struct Shell: View {
                 DeviceStrip(columnsHidden: columns == .detailOnly)
                 Rectangle().fill(t.cLine).frame(height: 1)
                 // A zero minimum stops a tall page from pushing the whole window's content upwards.
-                detail.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top).clipped().id(app.section).transition(.opacity)
+                SectionPage(section: app.section).frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top).clipped().id(app.section).transition(.opacity)
             }
             .ignoresSafeArea(.container, edges: .top)
             .background { background }
@@ -46,12 +46,22 @@ struct Shell: View {
             if t.glass { LinearGradient(colors: [t.cAccent.opacity(0.16), .clear, t.cAccent2.opacity(0.14)], startPoint: .topLeading, endPoint: .bottomTrailing) }
         }.ignoresSafeArea().clipped()
     }
-    @ViewBuilder private var detail: some View {
-        switch app.section {
+}
+
+/// The page for a section.
+struct SectionPage: View {
+    let section: Section
+    var body: some View {
+        switch section {
         case .overview: OverviewView()
         case .checkup: CheckupPage()
         case .information: InformationView()
         case .explorer: ExplorerView()
+        case .models: ModelsView()
+        case .rescue: RescueView()
+        case .panics: PanicView()
+        case .log: LogView()
+        case .jailbreak: JailbreakView()
         case .commands: CommandView()
         case .automated: ScanView()
         case .manual: GuidedPage(title: "Manual Diagnostics", lead: "Guided checks that need your eyes, ears and hands. You decide the result and FlynnTools records it.", groups: nil)
@@ -68,7 +78,7 @@ struct Shell: View {
         case .toolbox: ToolboxView()
         case .themes: ThemesView()
         case .settings: SettingsView()
-        case .camera, .trueDepth, .sensors, .display, .touch, .audio, .haptics, .performance, .location: LabPage(section: app.section)
+        case .camera, .trueDepth, .sensors, .display, .touch, .audio, .haptics, .performance, .location: LabPage(section: section)
         }
     }
 }
@@ -89,6 +99,10 @@ struct DeviceStrip: View {
                     Text(live ? "iOS \(s.info?["ProductVersion"]?.string ?? "…") over \(app.device.transport ?? "")" : app.device.link == .searching ? "Searching" : "Connect with a cable").font(t.font(11)).foregroundStyle(t.cDim)
                 }
             }.accessibilityElement(children: .combine)
+            if app.device.phones.count > 1 {
+                Menu { ForEach(app.device.phones) { p in Button { app.device.choose(p.id) } label: { if p.id == s.phone { Label(p.name, systemImage: "checkmark") } else { Text(p.name) } } } } label: { Text("\(app.device.phones.count) iPhones") }
+                    .menuStyle(.borderlessButton).fixedSize().font(t.font(12)).help("Choose which iPhone to read").disabled(app.scanning)
+            }
             if live {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 18) { meter("Charge", s.percent.map { "\(Int($0))%" }); meter("Current", s.milliamps.map { String(format: "%+.0f mA", $0) }); meter("Battery", s.celsius.map { String(format: "%.1f °C", $0) }); meter("Link", s.pings.last.map { String(format: "%.0f ms", $0) }) }
@@ -98,6 +112,7 @@ struct DeviceStrip: View {
             }
             Spacer(minLength: 0)
             if app.recovery.isActive { Button { open(id: "recovery") } label: { Label("Recovery mode", systemImage: "exclamationmark.triangle.fill").foregroundStyle(t.cWarn) }.buttonStyle(FTButton()) }
+            if case .available(let r) = app.updates.phase { Button("Version \(r.version) is out") { app.go(.settings) }.buttonStyle(FTButton()) }
             if app.scanning { ProgressView().controlSize(.small); Text("Scanning").font(t.font(12)).foregroundStyle(t.cDim) }
             Button { Task { await app.device.refreshAll() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(FTButton()).help("Refresh readings (⌘R)").accessibilityLabel("Refresh readings")
             Button { app.palette = true } label: { Label("Commands", systemImage: "command") }.buttonStyle(FTButton()).help("Command palette (⌘K)")

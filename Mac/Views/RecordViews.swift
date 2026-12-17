@@ -35,6 +35,7 @@ struct RepairView: View {
                     Button("Save after-repair snapshot") { snap(.after) }.buttonStyle(FTButton())
                     if let m = message { Text(m).font(t.font(12.5)).foregroundStyle(t.cDim) }
                 }.disabled(!app.device.isConnected || app.scanning)
+                BackupNote()
                 if !app.device.isConnected { Text("Connect the iPhone to save a snapshot.").font(t.font(12.5)).foregroundStyle(t.cWarn) }
             }
             Panel("2. Compare") {
@@ -105,6 +106,12 @@ struct ReportsView: View {
         @Bindable var app = app
         let s = app.history.sessions.first { $0.id == app.reportID } ?? app.history.sessions.first
         Page("Reports", "Export a session to show a repair shop or keep for your records.") {
+            if app.device.isConnected, let sale = SaleSummary.text(app.device.snap, concerns: app.concerns, checked: app.currentResults.count) {
+                Panel("Selling it? Copy this description") {
+                    Text(sale).font(t.font(13)).foregroundStyle(t.cText).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    HStack { Button("Copy") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(sale, forType: .string) }.buttonStyle(FTButton()); Text("No serial number, IMEI or name. Add the colour and any marks yourself.").font(t.font(12)).foregroundStyle(t.cDim) }
+                }
+            }
             if let s {
                 Panel {
                     HStack {
@@ -241,6 +248,9 @@ struct ToolboxView: View {
     @Environment(\.ft) private var t
     @State private var message: String?
     private let guides: [(String, [String])] = [
+        ("Before you sell or give it away", ["Back up, then copy your photos with Photo Rescue.", "Unpair an Apple Watch if you have one.", "Open Settings, tap your name, then Sign Out. This turns off Find My and Activation Lock. Without it the next owner cannot use the phone.", "Open Settings, General, Transfer or Reset iPhone, Erase All Content and Settings.", "If you use an eSIM, choose to delete it. Take out a physical SIM.", "Remove the phone from your account at account.apple.com."]),
+        ("Before you buy a used one", ["Ask the seller to erase it in front of you. It must reach the Hello screen without asking for someone else's account.", "Connect it, open Phone Checkup and choose Used. Look at the battery, parts and jailbreak lines.", "Open Settings, General, About and read Parts and Service History.", "Dial *#06# and check the IMEI with the carrier or a police register for your country.", "Make a call, take a photo with every lens and try Face ID or Touch ID."]),
+        ("It got wet", ["Turn it off and unplug it. Do not charge it by cable.", "Wipe it dry and tap it gently with the port facing down.", "Leave it somewhere dry with moving air for at least 5 hours. Do not use rice, heat or compressed air.", "If it says liquid was detected in the connector, wait longer. Wireless charging is safe once the back is dry.", "Copy your photos off as soon as it works. Corrosion can take weeks to show."]),
         ("It will not charge", ["Shine a light into the port. Remove lint with a wooden toothpick while the phone is off. Never use metal.", "Try a second cable, then a second charger.", "Run the cable and port test in Charging Lab.", "If only wireless charging works, the port or its cable needs inspection."]),
         ("It restarts by itself", ["Run a scan and check Kernel panic reports.", "Update iOS, then note when it happens.", "Regular restarts every few minutes often point to a sensor or cable fault, so see a technician."]),
         ("Face ID stopped after a repair", ["Open Settings, Face ID & Passcode and read the exact message.", "Check Parts and Service History for an unfinished repair.", "Return to whoever did the repair. The Face ID parts are paired to the phone."]),
@@ -289,11 +299,13 @@ struct SettingsView: View {
                 Text("Beginner uses plain English. Expert adds sources and limits. Technician also opens matching details when you filter.").font(t.font(12.5)).foregroundStyle(t.cDim)
                 Toggle("Compact spacing", isOn: $app.compact).font(t.font(13))
             }
+            UpdatePanel()
+            AlertPanel()
             Panel("Privacy") {
-                Text("FlynnTools stores history in a folder only your Mac account can open, and sends nothing to the internet. Serial number, IMEI, phone number and Apple Account details are removed before the app receives any reading. The name and serial are read only when you choose Reveal.").font(t.font(13)).foregroundStyle(t.cDim).fixedSize(horizontal: false, vertical: true)
+                Text("FlynnTools stores history in a folder only your Mac account can open, and uploads nothing. It goes online only when you check for updates, ask which iOS versions Apple allows, install the device helper, or open a link. Serial number, IMEI, phone number and Apple Account details are removed before the app receives any reading. The name and serial are read only when you choose Reveal.").font(t.font(13)).foregroundStyle(t.cDim).fixedSize(horizontal: false, vertical: true)
                 Button("Show stored files") { NSWorkspace.shared.open(FTPaths.support) }.buttonStyle(FTButton())
             }
-            Panel("Device helper") { Fact(label: "Status", value: DeviceBridge.interpreter() == nil ? "Not installed" : "Ready"); Text("FlynnTools talks to the iPhone through pymobiledevice3, a separate open-source program (GPL 3.0).").font(t.font(12.5)).foregroundStyle(t.cDim) }
+            Panel("Device helper") { Fact(label: "Status", value: DeviceBridge.interpreter() == nil ? "Not installed" : "Ready"); if DeviceBridge.interpreter() == nil { HelperPanel() }; Text("FlynnTools talks to the iPhone through pymobiledevice3, a separate open-source program (GPL 3.0).").font(t.font(12.5)).foregroundStyle(t.cDim) }
             Panel("What is built") { Text("\(Registry.checks.count) automatic checks, \(GuidedStep.all(for: app.device.snap.spec).count) guided checks for this model and one live cable test. Goal: \(Registry.target.formatted()).").font(t.font(13)).foregroundStyle(t.cText) }
         }
     }

@@ -6,18 +6,19 @@ import SwiftUI
         Window("FlynnTools", id: "main") {
             Shell().environment(app).environment(\.ft, app.themes.current)
                 .frame(minWidth: 920, minHeight: 600)
-                .onAppear { app.device.start() }
+                .onAppear { app.device.onReading = { [weak app] in app?.reading() }; app.device.start(); app.updates.start() }
         }
         .defaultSize(width: 1280, height: 820)
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(after: .appInfo) { Button("Check for Updates") { app.go(.settings); Task { await app.updates.check() } } }
             CommandMenu("iPhone") {
                 Button("Command Palette") { app.palette = true }.keyboardShortcut("k")
                 Button("Refresh Readings") { Task { await app.device.refreshAll() } }.keyboardShortcut("r")
                 Button("Run Standard Scan") { app.go(.automated); Task { await app.scan(.standard) } }.keyboardShortcut("d")
                 Divider()
-                Button("New Phone Checkup") { app.go(.checkup) }.keyboardShortcut("n")
+                Button("Phone Checkup") { app.go(.checkup) }.keyboardShortcut("n")
                 Button("Teardown") { app.go(.teardown) }.keyboardShortcut("t")
             }
             CommandMenu("Go") {

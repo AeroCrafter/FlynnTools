@@ -265,8 +265,119 @@ enum Registry {
             guard let v = s.info?["ProductionSOC"]?.bool else { return missing("a production flag") }
             return Outcome(state: v ? .passed : .investigate, detected: v ? "The chip is a production part." : "The chip is marked as a test part.", evidence: ["ProductionSOC = \(v)"], confidence: .high, next: v ? "No action needed." : "Ask the seller where the phone came from.")
         },
+    ] + identity + security
+
+    /// Identity checks that compare what the phone reports with Apple's and AppleDB's records for its model.
+    static let identity: [DiagnosticCheck] = [
+        .init(id: "DEV-004", name: "Chip suits the model", category: "Device identity", component: "board", purpose: "Compares the chip the phone reports with the chips this model was made with.", plain: "Whether the main board belongs to this model.",
+              needs: "Connection", units: "code", pass: "A chip this model uses", warn: "Any other chip", fail: "Never fails", basis: "FlynnTools' model list, cross-checked against AppleDB in its tests.", related: ["DEV-001"], maturity: .validated) { s in
+            guard let p = s.info?["ProductType"]?.string, let chip = s.info?["HardwarePlatform"]?.string?.lowercased() else { return missing("its model code and chip") }
+            let known = PhoneModel.all.filter { $0.productType == p }.map { $0.platform.lowercased() }
+            guard !known.isEmpty else { return Outcome(state: .inconclusive, detected: "FlynnTools has no record of \(p).", evidence: ["HardwarePlatform = \(chip)"]) }
+            let ok = known.contains(chip)
+            return Outcome(state: ok ? .passed : .investigate, detected: ok ? "\(chip) is the chip this model uses." : "\(chip) is not a chip \(p) was made with (\(known.joined(separator: ", "))).", evidence: ["ProductType = \(p)", "HardwarePlatform = \(chip)"], causes: ok ? [] : ["The main board came from another model"], alternatives: ok ? [] : ["A model FlynnTools has wrong: please report it"], confidence: .high, technician: !ok, next: ok ? "No action needed." : "Have the main board inspected.")
+        },
+        .init(id: "DEV-005", name: "Regulatory model suits the model", category: "Device identity", component: "board", purpose: "Checks that the A-number the phone reports is one Apple used for this model.", plain: "Whether the model number on the box and in Settings fits this phone.",
+              needs: "Connection", units: "code", pass: "One of this model's A-numbers", warn: "Any other", fail: "Never fails", basis: "AppleDB's list of A-numbers for each model. AppleDB is community-maintained.", related: ["DEV-001", "DEV-004"], maturity: .validated) { s in
+            guard let p = s.info?["ProductType"]?.string, let a = s.details?["RegulatoryModelNumber"]?.string else { return missing("its regulatory model number") }
+            guard let list = AppleDB.device(p)?.models, !list.isEmpty else { return Outcome(state: .inconclusive, detected: "\(a). AppleDB has no A-numbers for \(p).", evidence: ["RegulatoryModelNumber = \(a)"]) }
+            let ok = list.contains(a)
+            return Outcome(state: ok ? .passed : .manual, detected: ok ? "\(a) is one of this model's A-numbers." : "\(a) is not in AppleDB's list for \(p): \(list.joined(separator: ", ")).", evidence: ["RegulatoryModelNumber = \(a)"], alternatives: ok ? [] : ["AppleDB is missing a regional variant"], confidence: ok ? .high : .low, next: ok ? "No action needed." : "Compare with Settings, General, About and the box.")
+        },
+        .init(id: "DEV-006", name: "Screen size suits the model", category: "Device identity", component: "display", purpose: "Compares the screen resolution the phone reports with Apple's specification.", plain: "Whether the phone describes the screen this model should have.",
+              needs: "Connection", units: "pixels", pass: "Matches the specification", warn: "Different", fail: "Never fails", basis: "Apple's published resolution for each model.", related: ["DEV-001"], maturity: .validated) { s in
+            guard let w = s.details?["screen"]?["ScreenWidth"]?.int, let h = s.details?["screen"]?["ScreenHeight"]?.int, let spec = s.spec else { return missing("its screen size") }
+            let want = "\(max(w, h)) × \(min(w, h))", ok = spec.display.contains(want)
+            return Outcome(state: ok ? .passed : .manual, detected: ok ? "\(w) × \(h) pixels, as specified." : "\(w) × \(h) pixels, but the \(spec.name) is specified as \(spec.display).", evidence: ["ScreenWidth = \(w)", "ScreenHeight = \(h)"], alternatives: ok ? [] : ["iOS reports a scaled size on this model"], confidence: .moderate, next: ok ? "This reads the phone's description, not the panel itself. Use the Display Lab to test the screen." : "Compare with Settings, General, About.")
+        },
+        .init(id: "STO-004", name: "Storage size was sold for this model", category: "Storage", component: "board", purpose: "Checks the capacity against the sizes Apple sold this model in.", plain: "Whether the storage chip is one Apple fitted to this model.",
+              needs: "Connection", units: "GB", pass: "A size Apple sold", warn: "Any other size", fail: "Never fails", basis: "Apple's published storage options for each model.", related: ["STO-001"], maturity: .validated) { s in
+            guard let t = s.storage?["TotalDiskCapacity"]?.double, let spec = s.spec else { return missing("its capacity") }
+            let name = DeviceFacts.capacityName(t), ok = spec.storage.contains(name)
+            return Outcome(state: ok ? .passed : .investigate, detected: ok ? "\(name), one of the sizes the \(spec.name) was sold in." : "\(name), but the \(spec.name) was sold in \(spec.storage.joined(separator: ", ")).", evidence: ["TotalDiskCapacity = \(Int(t)) bytes"], causes: ok ? [] : ["The storage chip was replaced or upgraded"], confidence: .high, technician: !ok, next: ok ? "No action needed." : "An upgraded storage chip is a board-level modification. Ask the seller about it.")
+        },
+        .init(id: "STO-005", name: "Storage chip is ready", category: "Storage", component: "board", purpose: "Reads the storage controller's own status.", plain: "Whether the chip that holds everything says it is healthy.",
+              needs: "Connection", units: "status", pass: "Ready", warn: "Any other status", fail: "Never fails", basis: "The AppleNANDStatus the storage controller reports.", related: ["STO-006"], maturity: .validated) { s in
+            guard let st = s.storage?["chip"]?["status"]?.string else { return missing("the storage chip's status") }
+            return Outcome(state: st == "Ready" ? .passed : .investigate, detected: "The storage chip reports \u{201C}\(st)\u{201D}.", evidence: ["AppleNANDStatus = \(st)"], causes: st == "Ready" ? [] : ["A failing storage chip", "A board fault"], confidence: .moderate, technician: st != "Ready", next: st == "Ready" ? "No action needed." : "Back up now, while the phone still reads its storage.")
+        },
+        .init(id: "STO-006", name: "Storage chip agrees with iOS", category: "Storage", component: "board", purpose: "Compares the chip's own capacity with the capacity iOS reports.", plain: "Whether the storage chip is the one iOS was set up on.",
+              needs: "Connection", units: "bytes", pass: "The same", warn: "Different", fail: "Never fails", basis: "The storage controller's capacity against iOS's TotalDiskCapacity.", related: ["STO-004", "STO-001"], maturity: .validated) { s in
+            guard let chip = s.storage?["chip"]?["capacity"]?.double, let os = s.storage?["TotalDiskCapacity"]?.double, chip > 0, os > 0 else { return missing("both capacities") }
+            let same = abs(chip - os) / os < 0.01
+            return Outcome(state: same ? .passed : .investigate, detected: same ? "The chip and iOS both report \(DeviceFacts.capacityName(os))." : "The chip reports \(DeviceFacts.capacityName(chip)), but iOS reports \(DeviceFacts.capacityName(os)).", evidence: ["chip capacity = \(Int(chip))", "TotalDiskCapacity = \(Int(os))"], causes: same ? [] : ["A storage upgrade or a swapped board"], confidence: .high, technician: !same, next: same ? "No action needed." : "Ask the seller or repair shop what was changed.")
+        },
+        .init(id: "CHG-006", name: "Port short-circuit detections", category: "Charging", component: "usbc", purpose: "Reads how many times the port controller has detected a short since the phone started.", plain: "Whether something in the charging port may be bridging contacts, such as moisture or lint.",
+              needs: "Connection", units: "count", pass: "None", warn: "One or more", fail: "Never fails", basis: "A counter kept by the port controller. Apple does not document it, so FlynnTools treats any count as worth a look, not as a fault.", related: ["CHG-001", "CHG-007"], maturity: .experimental) { s in
+            guard let n = s.battery?["port"]?["PortControllerShortDetectCount"]?.int else { return missing("the port controller's counters") }
+            return Outcome(state: n == 0 ? .passed : .minor, detected: n == 0 ? "No short circuits detected since the phone started." : "\(n) short-circuit detection\(n == 1 ? "" : "s") since the phone started.", evidence: ["PortControllerShortDetectCount = \(n)"], causes: n == 0 ? [] : ["Moisture, lint or metal in the port", "A damaged cable or charger"], confidence: .low, next: n == 0 ? "No action needed." : "Let the port dry, look inside with a light, and try another Apple cable.")
+        },
+        .init(id: "CHG-007", name: "Port controller errors", category: "Charging", component: "usbc", purpose: "Reads the port controller's error counters since the phone started.", plain: "Whether the chip that manages the charging port is having trouble.",
+              needs: "Connection", units: "count", pass: "None", warn: "One or more", fail: "Never fails", basis: "Counters kept by the port controller for bus errors, high-voltage recoveries and power switch failures. Apple does not document them.", related: ["CHG-006"], maturity: .experimental) { s in
+            guard let p = s.battery?["port"], p["PortControllerI2cErrCount"]?.int != nil else { return missing("the port controller's counters") }
+            let parts = [("bus errors", "PortControllerI2cErrCount"), ("high-voltage recoveries", "PortControllerHvEnRecoveryCount"), ("power switch failures", "PortControllerInpFetEnFailCount"), ("hard resets", "PortControllerHardResetCount")]
+            let seen = parts.compactMap { name, key in p[key]?.int.flatMap { $0 > 0 ? "\($0) \(name)" : nil } }
+            return Outcome(state: seen.isEmpty ? .passed : .minor, detected: seen.isEmpty ? "No port controller errors since the phone started." : seen.joined(separator: ", ") + " since the phone started.", evidence: parts.compactMap { _, k in p[k]?.int.map { "\(k) = \($0)" } }, causes: seen.isEmpty ? [] : ["A worn or damaged cable or charger", "A fault in the port or its flex"], confidence: .low, next: seen.isEmpty ? "No action needed." : "Restart the phone, which clears these counters, then charge with an Apple cable and check again.")
+        },
+        .init(id: "CEL-004", name: "Modem firmware suits the installed iOS", category: "Cellular", component: "board", purpose: "Compares the modem firmware with the one this iOS build ships for this model.", plain: "Whether the modem was updated with the rest of iOS.",
+              needs: "Connection", units: "version", pass: "Matches", warn: "Different", fail: "Never fails", basis: "AppleDB's record of the modem firmware in each iOS build.", related: ["CEL-001"], maturity: .validated) { s in
+            guard let p = s.info?["ProductType"]?.string, let b = s.info?["BuildVersion"]?.string, let got = s.info?["BasebandVersion"]?.string, !got.isEmpty else { return missing("its modem firmware") }
+            guard let want = AppleDB.baseband(p, build: b) else { return Outcome(state: .inconclusive, detected: "Modem \(got). AppleDB has no record for build \(b) on \(p).", evidence: ["BasebandVersion = \(got)"]) }
+            let ok = want == got
+            return Outcome(state: ok ? .passed : .investigate, detected: ok ? "Modem \(got), as iOS \(b) ships." : "Modem \(got), but iOS \(b) ships \(want).", evidence: ["BasebandVersion = \(got)", "Expected = \(want)"], causes: ok ? [] : ["The modem did not update", "The modem board is from another phone"], alternatives: ok ? [] : ["AppleDB's record is wrong"], confidence: .moderate, technician: !ok, next: ok ? "No action needed." : "Update iOS through Finder. If it stays different, have the modem checked.")
+        },
+    ]
+
+    /// Security settings the phone reports. None of them is a fault: each says what the setting means.
+    static let security: [DiagnosticCheck] = [
+        .init(id: "SEC-001", name: "Activation Lock", category: "Security", component: "board", purpose: "Reads whether Find My's Activation Lock is on.", plain: "Whether the owner's Apple Account is needed to erase and reuse the phone.",
+              needs: "Connection", units: "state", pass: "Off", warn: "On", fail: "Never fails", basis: "The phone's own Find My flag.", related: ["SW-001"], maturity: .validated) { s in
+            guard let on = s.details?["activationLock"]?.bool else { return missing("its Activation Lock flag") }
+            return Outcome(state: on ? .manual : .passed, detected: on ? "Activation Lock is on." : "Activation Lock is off.", evidence: ["fm-activation-locked = \(on ? "yes" : "no")"], alternatives: on ? ["Normal on your own phone, and it protects you if it is stolen"] : [], confidence: .high, next: on ? "Buying or selling? The seller must sign out of their Apple Account in Settings before the phone changes hands. Keeping it? No action needed." : "No action needed.")
+        },
+        // PasswordProtected means "locked with a passcode right now". An unlocked phone says false even when it has one, so false proves nothing.
+        .init(id: "SEC-002", name: "Passcode", category: "Security", component: "board", purpose: "Reads whether the phone is locked with a passcode.", plain: "Whether someone who picks the phone up can open it.",
+              needs: "Connection", units: "state", pass: "Locked with a passcode", warn: "Never warns", fail: "Never fails", basis: "The phone's own lock flag. It only shows a passcode while the phone is locked.", related: ["SEC-001"], maturity: .implemented) { s in
+            guard let locked = s.info?["PasswordProtected"]?.bool else { return missing("its lock state") }
+            return Outcome(state: locked ? .passed : .inconclusive, detected: locked ? "A passcode is set." : "The phone is not locked, so it does not say whether it has a passcode.", evidence: ["PasswordProtected = \(locked)"], alternatives: locked ? [] : ["Normal while the phone is unlocked, with or without a passcode"], confidence: locked ? .moderate : .low, next: locked ? "No action needed." : "Look in Settings, Face ID & Passcode on the phone.")
+        },
+        .init(id: "SEC-003", name: "Developer Mode", category: "Security", component: "board", purpose: "Reads whether Developer Mode is on.", plain: "Whether the phone allows apps that are still being developed.",
+              needs: "Connection", units: "state", pass: "Off", warn: "On", fail: "Never fails", basis: "The phone's own setting.", related: [], maturity: .validated) { s in
+            guard let on = s.details?["developerMode"]?.bool else { return missing("its Developer Mode state") }
+            return Outcome(state: on ? .manual : .passed, detected: on ? "Developer Mode is on." : "Developer Mode is off.", evidence: ["DeveloperModeStatus = \(on)"], alternatives: on ? ["Needed to run FlynnTools' iPhone app from Xcode, or other apps you build"] : [], confidence: .high, next: on ? "Turn it off in Settings, Privacy & Security when you no longer need it." : "No action needed.")
+        },
+        .init(id: "SEC-004", name: "Computer backups are encrypted", category: "Security", component: "board", purpose: "Reads whether backups to a computer are encrypted.", plain: "Whether backups on a Mac are protected and complete.",
+              needs: "Connection", units: "state", pass: "Encrypted", warn: "Not encrypted", fail: "Never fails", basis: "Apple: unencrypted backups leave out saved passwords, Health and other sensitive data.", related: [], maturity: .validated) { s in
+            guard let on = s.backup?["encrypted"]?.bool ?? s.details?["backup"]?["WillEncrypt"]?.bool else { return missing("its backup setting") }
+            return Outcome(state: on ? .passed : .minor, detected: on ? "Backups to a computer are encrypted." : "Backups to a computer are not encrypted.", evidence: ["WillEncrypt = \(on)"], confidence: .high, next: on ? "No action needed." : "Connect the phone to Finder and turn on \u{201C}Encrypt local backup\u{201D}.")
+        },
+        .init(id: "SW-009", name: "Installed iOS is a release Apple shipped", category: "Software", component: "board", purpose: "Looks up the installed build in the list of every iOS release for this model.", plain: "Whether the iPhone runs a normal, finished iOS.",
+              needs: "Connection", units: "build", pass: "A public release for this model", warn: "A beta, or a build FlynnTools does not know", fail: "Never fails", basis: "Every iOS build for every iPhone, from AppleDB (MIT), collected \(IOSRelease.collected).", related: ["SW-008", "CEL-004"], maturity: .validated) { s in
+            guard let p = s.info?["ProductType"]?.string, let b = s.info?["BuildVersion"]?.string, let v = s.info?["ProductVersion"]?.string else { return missing("its iOS build") }
+            let all = AppleDB.releases(p, betas: true)
+            guard !all.isEmpty else { return Outcome(state: .inconclusive, detected: "iOS \(v) (\(b)). FlynnTools has no release list for this model.", evidence: [b]) }
+            if let r = all.first(where: { $0.build == b }) {
+                let when = r.released.flatMap(AppleDB.day).map { $0.formatted(date: .abbreviated, time: .omitted) }
+                return r.isBeta
+                    ? Outcome(state: .manual, detected: "iOS \(r.version) (\(b)) is a beta.", evidence: ["BuildVersion = \(b)"], alternatives: ["Normal if the owner joined the Apple Beta Software Program"], confidence: .high, next: "Betas can have bugs that look like hardware faults. Test again on a public release before blaming a part.")
+                    : Outcome(state: .passed, detected: "iOS \(r.version) (\(b)) is a public release for this model" + (when.map { ", out since \($0)." } ?? "."), evidence: ["BuildVersion = \(b)"], confidence: .high, next: "No action needed.")
+            }
+            let newest = all.map(\.version).max { Version($0) < Version($1) } ?? v
+            return Version(v) > Version(newest)
+                ? Outcome(state: .inconclusive, detected: "iOS \(v) (\(b)) is newer than FlynnTools' list, which ends at \(newest).", evidence: ["BuildVersion = \(b)"], confidence: .moderate, next: "Update FlynnTools for a newer list.")
+                : Outcome(state: .manual, detected: "Build \(b) is not in the list of releases for this model.", evidence: ["BuildVersion = \(b)", "ProductVersion = \(v)"], alternatives: ["A build released after the list was collected", "An internal or carrier build"], confidence: .moderate, next: "Check Settings, General, About. If the phone came from a repair shop, ask what was installed.")
+        },
+        .init(id: "SW-010", name: "Set-up finished", category: "Software", component: "board", purpose: "Reads whether the iPhone has been through Setup Assistant.", plain: "Whether the phone was set up after it was last erased.",
+              needs: "Connection", units: "state", pass: "Finished", warn: "Not finished", fail: "Never fails", basis: "The phone's own Setup Assistant record.", related: ["SW-001", "SEC-001"], maturity: .validated) { s in
+            guard let done = s.details?["setupDone"]?.bool else { return missing("its set-up record") }
+            return Outcome(state: done ? .passed : .manual, detected: done ? "Setup Assistant has finished." : "Setup Assistant has not finished.", evidence: ["SetupDone = \(done)"], alternatives: done ? [] : ["Normal on a phone that has just been erased for sale"], confidence: .high, next: done ? "No action needed." : "Finish setting it up on the phone. If it asks for someone else's Apple Account, the phone is still locked to them.")
+        },
+        .init(id: "DEV-007", name: "Starts iOS by itself", category: "Device", component: "board", purpose: "Reads the start-up flag that decides whether the phone boots into iOS.", plain: "Whether the iPhone will start normally next time it restarts.",
+              needs: "Connection", units: "flag", pass: "On", warn: "Off", fail: "Never fails", basis: "The auto-boot flag in the phone's start-up settings. iOS turns it off while an update or restore is unfinished, so the phone waits in recovery mode.", related: ["SW-009"], maturity: .validated) { s in
+            guard let on = s.details?["autoBoot"]?.bool else { return missing("its start-up flag") }
+            return Outcome(state: on ? .passed : .investigate, detected: on ? "The phone starts iOS by itself." : "The start-up flag is off. On its next restart the phone will stop in recovery mode.", evidence: ["auto-boot = \(on)"], causes: on ? [] : ["An update or restore that did not finish"], confidence: .high, next: on ? "No action needed." : "Back up now. Then update or restore in Finder. Recovery & DFU in FlynnTools explains each step.")
+        },
     ]
     static let checks = onMac + PhoneChecks.all
-    static let target = 3560
     static func check(_ id: String) -> DiagnosticCheck? { checks.first { $0.id == id } }
 }

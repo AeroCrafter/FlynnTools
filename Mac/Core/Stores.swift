@@ -46,7 +46,7 @@ import Observation
             var sig: String?; if let s = r.signature { sig = String(decoding: try await Online.get(s, limit: 10_000), as: UTF8.self) }
             let dmg = folder.appendingPathComponent("update.dmg")
             let watch = TaskWatch(), total = Double(max(r.size, 1))
-            let ticker = Task { while !Task.isCancelled { if let t = watch.task { phase = .downloading(min(1, Double(t.countOfBytesReceived) / total)); if t.countOfBytesReceived > 300_000_000 { t.cancel() } }; try? await Task.sleep(for: .milliseconds(200)) } }
+            let ticker = Task { while !Task.isCancelled { if let t = watch.task { phase = .downloading(min(1, Double(t.countOfBytesReceived) / total)); if t.countOfBytesReceived > r.mostBytes { t.cancel() } }; try? await Task.sleep(for: .milliseconds(200)) } }
             defer { ticker.cancel() }
             let (file, resp) = try await Online.session.download(from: r.image, delegate: watch); ticker.cancel()
             guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw OnlineError(message: "The download did not start. Try again later.") }

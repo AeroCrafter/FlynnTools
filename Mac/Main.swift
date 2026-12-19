@@ -22,7 +22,7 @@ import SwiftUI
                 Button("Teardown") { app.go(.teardown) }.keyboardShortcut("t")
             }
             CommandMenu("Go") {
-                ForEach(Array([Section.overview, .information, .battery, .repair, .reports, .history].enumerated()), id: \.1) { i, s in
+                ForEach(Array([Section.home, .apps, .backup, .firmware, .automated, .battery, .repair, .models, .guides].enumerated()), id: \.1) { i, s in
                     Button(s.title) { app.go(s) }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
                 }
             }

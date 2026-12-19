@@ -4,38 +4,18 @@ struct Shell: View {
     @Environment(AppModel.self) private var app
     @Environment(\.ft) private var t
     @Environment(\.accessibilityReduceMotion) private var reduce
-    @State private var columns = NavigationSplitViewVisibility.all
-    @State private var filter = ""
     var body: some View {
         @Bindable var app = app
-        NavigationSplitView(columnVisibility: $columns) {
-            List(selection: Binding(get: { app.section }, set: { if let s = $0 { app.section = s } })) {
-                ForEach(Section.groups, id: \.0) { name, items in
-                    let shown = items.filter { filter.isEmpty || $0.title.localizedCaseInsensitiveContains(filter) }
-                    if !shown.isEmpty {
-                        SwiftUI.Section {
-                            ForEach(shown) { s in
-                                Label { HStack { Text(s.title).font(t.font(12.5)); Spacer(); if s == .intelligence, !app.concerns.isEmpty { Text("\(app.concerns.count)").font(t.digits(11, .semibold)).foregroundStyle(t.cWarn).accessibilityLabel("\(app.concerns.count) concerns") } } }
-                                icon: { Image(systemName: s.icon).foregroundStyle(app.section == s ? t.cText : t.cAccent) }.tag(s)
-                            }
-                        } header: { Text(name).font(t.font(11, .semibold)).foregroundStyle(t.cDim) }
-                    }
-                }
-            }
-            .searchable(text: $filter, placement: .sidebar, prompt: "Find a section")
-            .scrollContentBackground(t.glass ? .automatic : .hidden).background(t.glass ? Color.clear : (t.sidebarTint ? t.cAccent.opacity(0.12) : t.cPanel))
-            .navigationSplitViewColumnWidth(min: 190, ideal: 224, max: 300)
-        } detail: {
-            VStack(spacing: 0) {
-                DeviceStrip(columnsHidden: columns == .detailOnly)
-                Rectangle().fill(t.cLine).frame(height: 1)
-                // A zero minimum stops a tall page from pushing the whole window's content upwards.
-                SectionPage(section: app.section).frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top).clipped().id(app.section).transition(.opacity)
-            }
-            .ignoresSafeArea(.container, edges: .top)
-            .background { background }
-            .animation(reduce || t.motion == 0 ? nil : .easeOut(duration: 0.16 / t.motion), value: app.section)
+        VStack(spacing: 0) {
+            TopBar()
+            if app.section.hub.sections.count > 1 { SubTabs(hub: app.section.hub); Rectangle().fill(t.cLine).frame(height: 1) }
+            // A zero minimum stops a tall page from pushing the whole window's content upwards.
+            SectionPage(section: app.section).frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top).clipped().id(app.section).transition(.opacity)
+            StatusBar()
         }
+        .ignoresSafeArea(.container, edges: .top)
+        .background { background }
+        .animation(reduce || t.motion == 0 ? nil : .easeOut(duration: 0.16 / t.motion), value: app.section)
         .tint(t.cAccent).preferredColorScheme(t.dark ? .dark : .light)
         .sheet(isPresented: $app.palette) { Palette().environment(app).environment(\.ft, t) }
     }
@@ -48,15 +28,142 @@ struct Shell: View {
     }
 }
 
+/// The hubs, with the connected iPhone on the right. The window's own buttons sit at its left end.
+struct TopBar: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.ft) private var t
+    @Environment(\.openWindow) private var open
+    var body: some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 26, height: 26).accessibilityHidden(true)
+                Text("FlynnTools").font(t.font(15, .bold)).foregroundStyle(t.cText).fixedSize()
+            }.padding(.leading, 84).padding(.trailing, 14)
+            ViewThatFits(in: .horizontal) {
+                hubs(labels: true)
+                hubs(labels: false)
+            }
+            Spacer(minLength: 10)
+            HStack(spacing: 8) {
+                if app.recovery.isActive { Button { open(id: "recovery") } label: { Label("Recovery mode", systemImage: "exclamationmark.triangle.fill").foregroundStyle(t.cWarn) }.buttonStyle(FTButton()) }
+                if case .available(let r) = app.updates.phase { Button("\(r.version) is out") { app.go(.settings) }.buttonStyle(FTButton()).help("A new version of FlynnTools is ready to install") }
+                if app.scanning { ProgressView().controlSize(.small).help("Scanning") }
+                DeviceChip()
+                Button { app.palette = true } label: { Image(systemName: "magnifyingglass") }.buttonStyle(FTButton()).help("Search everything (⌘K)").accessibilityLabel("Search everything")
+            }.padding(.trailing, 16)
+        }
+        .frame(height: 62)
+        .background { ZStack { t.cPanel; LinearGradient(colors: [t.cAccent.opacity(t.dark ? 0.10 : 0.06), .clear], startPoint: .top, endPoint: .bottom) } }
+        .overlay(alignment: .bottom) { Rectangle().fill(t.cLine).frame(height: 1) }
+    }
+    private func hubs(labels: Bool) -> some View {
+        HStack(spacing: 2) {
+            ForEach(Hub.allCases) { h in
+                let on = app.section.hub == h
+                Button { app.open(h) } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: h.icon).font(.system(size: 16, weight: .medium)).frame(height: 19)
+                        if labels { Text(h.title).font(t.font(10.5, on ? .semibold : .medium)).lineLimit(1).fixedSize() }
+                    }
+                    .foregroundStyle(on ? t.cAccent : t.cDim)
+                    .padding(.horizontal, labels ? 9 : 11).padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(on ? t.cAccent.opacity(0.14) : .clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help(h.blurb).accessibilityLabel(h.title).accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+    }
+}
+
+/// The connected iPhone, always visible, with a menu when more than one is reachable.
+struct DeviceChip: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.ft) private var t
+    var body: some View {
+        let s = app.device.snap, live = app.device.isConnected
+        Menu {
+            if live { Text("\(s.modelName ?? "iPhone") over \(app.device.transport ?? "")") }
+            ForEach(app.device.phones) { p in Button { app.device.choose(p.id) } label: { if p.id == s.phone { Label(p.name, systemImage: "checkmark") } else { Text(p.name) } } }
+            Divider()
+            Button("Refresh readings") { Task { await app.device.refreshAll() } }.keyboardShortcut("r")
+            Button("Open the device page") { app.go(.home) }
+        } label: {
+            HStack(spacing: 8) {
+                Circle().fill(live ? (app.device.isReading ? t.cWarn : t.cGood) : t.cDim).frame(width: 8, height: 8)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(live ? (s.modelName ?? "iPhone") : app.device.link == .helperMissing ? "Helper missing" : "No iPhone").font(t.font(12, .semibold)).foregroundStyle(t.cText).lineLimit(1)
+                    Text(live ? [s.info?["ProductVersion"]?.string.map { "iOS " + $0 }, s.percent.map { "\(Int($0))%" }, app.device.transport].compactMap { $0 }.joined(separator: " · ") : "Connect with a cable").font(t.font(10.5)).foregroundStyle(t.cDim).lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(t.cLine.opacity(0.45)))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(t.cLine))
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("The connected iPhone").disabled(app.scanning)
+    }
+}
+
+/// The pages in the current hub.
+struct SubTabs: View {
+    let hub: Hub
+    @Environment(AppModel.self) private var app
+    @Environment(\.ft) private var t
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(hub.sections) { s in
+                    let on = app.section == s
+                    Button { app.go(s) } label: {
+                        Label(s.title, systemImage: s.icon).labelStyle(.titleAndIcon).font(t.font(12, on ? .semibold : .regular))
+                            .foregroundStyle(on ? t.cText : t.cDim).padding(.horizontal, 11).padding(.vertical, 5)
+                            .background(Capsule().fill(on ? t.cLine.opacity(0.9) : .clear))
+                            .overlay { if s == .intelligence, !app.concerns.isEmpty { Text("\(app.concerns.count)").font(t.digits(9.5, .bold)).foregroundStyle(.black).padding(.horizontal, 4).background(Capsule().fill(t.cWarn)).offset(x: 8, y: -11).frame(maxWidth: .infinity, alignment: .trailing) } }
+                            .contentShape(Capsule())
+                    }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }.padding(.horizontal, 20).padding(.vertical, 7)
+        }
+        .background(t.cPanel.opacity(0.6))
+    }
+}
+
+/// What FlynnTools is talking through, in one line at the bottom of the window.
+struct StatusBar: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.ft) private var t
+    var body: some View {
+        HStack(spacing: 14) {
+            let helper = DeviceBridge.helperKind
+            Label(helper ?? "Device helper not found", systemImage: helper == nil ? "exclamationmark.triangle" : "cpu").foregroundStyle(helper == nil ? t.cWarn : t.cDim)
+            if app.device.isConnected, let ms = app.device.snap.pings.last { Text(String(format: "Reply %.0f ms", ms)) }
+            if let e = app.device.events.first { Text("\(e.text), \(e.time.formatted(date: .omitted, time: .shortened))").lineLimit(1) }
+            Spacer()
+            Text("Everything stays on this Mac").help("FlynnTools sends nothing about your iPhone anywhere unless you export it yourself.")
+            Text("FlynnTools \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
+        }
+        .font(t.font(10.5)).foregroundStyle(t.cDim).padding(.horizontal, 16).frame(height: 24)
+        .background(t.cPanel).overlay(alignment: .top) { Rectangle().fill(t.cLine).frame(height: 1) }
+    }
+}
+
 /// The page for a section.
 struct SectionPage: View {
     let section: Section
     var body: some View {
         switch section {
-        case .overview: OverviewView()
+        case .home: HomeView()
         case .checkup: CheckupPage()
         case .information: InformationView()
-        case .explorer: ExplorerView()
+        case .apps: ExplorerView()
+        case .homeScreen: HomeScreenView()
+        case .files: FilesView()
+        case .backup: BackupView()
+        case .firmware: FirmwareView()
+        case .recoveryHelp: RecoveryHelpView()
+        case .crashes: CrashesView()
+        case .compare: CompareView()
+        case .guides: GuidesView()
         case .models: ModelsView()
         case .rescue: RescueView()
         case .panics: PanicView()
@@ -81,47 +188,6 @@ struct SectionPage: View {
         case .settings: SettingsView()
         case .camera, .trueDepth, .sensors, .display, .touch, .audio, .haptics, .performance, .location: LabPage(section: section)
         }
-    }
-}
-
-/// Always visible, so the state of the connection is never in doubt.
-struct DeviceStrip: View {
-    var columnsHidden = false     // leaves room for the window buttons
-    @Environment(AppModel.self) private var app
-    @Environment(\.ft) private var t
-    @Environment(\.openWindow) private var open
-    var body: some View {
-        let s = app.device.snap, live = app.device.isConnected
-        HStack(spacing: 18) {
-            HStack(spacing: 8) {
-                Image(systemName: live ? (app.device.transport == "USB" ? "cable.connector" : "wifi") : "cable.connector.slash").foregroundStyle(live ? t.cGood : t.cDim)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(live ? (s.modelName ?? "iPhone") : "No iPhone").font(t.font(13, .semibold)).foregroundStyle(t.cText)
-                    Text(live ? "iOS \(s.info?["ProductVersion"]?.string ?? "…") over \(app.device.transport ?? "")" : app.device.link == .searching ? "Searching" : "Connect with a cable").font(t.font(11)).foregroundStyle(t.cDim)
-                }
-            }.accessibilityElement(children: .combine)
-            if app.device.phones.count > 1 {
-                Menu { ForEach(app.device.phones) { p in Button { app.device.choose(p.id) } label: { if p.id == s.phone { Label(p.name, systemImage: "checkmark") } else { Text(p.name) } } } } label: { Text("\(app.device.phones.count) iPhones") }
-                    .menuStyle(.borderlessButton).fixedSize().font(t.font(12)).help("Choose which iPhone to read").disabled(app.scanning)
-            }
-            if live {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 18) { meter("Charge", s.percent.map { "\(Int($0))%" }); meter("Current", s.milliamps.map { String(format: "%+.0f mA", $0) }); meter("Battery", s.celsius.map { String(format: "%.1f °C", $0) }); meter("Link", s.pings.last.map { String(format: "%.0f ms", $0) }) }
-                    HStack(spacing: 18) { meter("Charge", s.percent.map { "\(Int($0))%" }); meter("Battery", s.celsius.map { String(format: "%.1f °C", $0) }) }
-                    EmptyView()
-                }
-            }
-            Spacer(minLength: 0)
-            if app.recovery.isActive { Button { open(id: "recovery") } label: { Label("Recovery mode", systemImage: "exclamationmark.triangle.fill").foregroundStyle(t.cWarn) }.buttonStyle(FTButton()) }
-            if case .available(let r) = app.updates.phase { Button("Version \(r.version) is out") { app.go(.settings) }.buttonStyle(FTButton()) }
-            if app.scanning { ProgressView().controlSize(.small); Text("Scanning").font(t.font(12)).foregroundStyle(t.cDim) }
-            Button { Task { await app.device.refreshAll() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(FTButton()).help("Refresh readings (⌘R)").accessibilityLabel("Refresh readings")
-            Button { app.palette = true } label: { Label("Commands", systemImage: "command") }.buttonStyle(FTButton()).help("Command palette (⌘K)")
-        }
-        .padding(.leading, columnsHidden ? 120 : 24).padding(.trailing, 24).padding(.vertical, 9).background(t.cPanel)
-    }
-    private func meter(_ l: String, _ v: String?) -> some View {
-        VStack(alignment: .leading, spacing: 0) { Text(v ?? "…").font(t.digits(13, .semibold)).foregroundStyle(t.cText); Text(l).font(t.font(10.5)).foregroundStyle(t.cDim) }.fixedSize().accessibilityElement(children: .combine)
     }
 }
 

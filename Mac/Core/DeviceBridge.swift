@@ -91,8 +91,31 @@ actor DeviceBridge {
     private var next = 1
     private var waiting: [Int: CheckedContinuation<Reply, Error>] = [:]
     private var generation = 0
+    /// Whether the running helper is the bundled Python, and whether it has answered yet.
+    private var runningBundled = false, answered = false, startedAt = Date()
+
+    /// The Python that ships inside the app, for this Mac's processor. Nothing needs installing when it is there.
+    static func bundled() -> URL? {
+        var info = utsname(); uname(&info)
+        let machine = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        let arch = machine.hasPrefix("arm64") ? "arm64" : "x86_64"
+        guard let res = Bundle.main.resourceURL ?? script()?.deletingLastPathComponent() else { return nil }
+        let u = res.appendingPathComponent("python/\(arch)/bin/python3")
+        return FileManager.default.isExecutableFile(atPath: u.path) && !bundledFailed ? u : nil
+    }
+    /// Set when the bundled Python would not start, so the installed helper is tried instead.
+    nonisolated(unsafe) static var bundledFailed = false
+    /// How long the bundled Python may take over its first answer. macOS scans it the first time, which can be slow, but a blocked one never answers.
+    nonisolated(unsafe) static var patience = 60.0
+    /// What the status bar shows.
+    static var helperKind: String? {
+        if bundled() != nil { return "Built-in device helper, pymobiledevice3 \(HelperSetup.version)" }
+        if HelperSetup.installed { return "Device helper, pymobiledevice3 \(HelperSetup.version)" }
+        return interpreter() == nil ? nil : "pymobiledevice3 found on this Mac"
+    }
 
     static func interpreter() -> URL? {
+        if let b = bundled() { return b }
         if HelperSetup.installed { return HelperSetup.python }
         let home = FileManager.default.homeDirectoryForCurrentUser
         // The launcher's first line names the interpreter that has the library installed.
@@ -120,12 +143,17 @@ actor DeviceBridge {
         let g = generation
         let p = Process(), stdin = Pipe(), stdout = Pipe()
         p.executableURL = python
-        p.arguments = ["-u", "-B", script.path]
+        runningBundled = python == Self.bundled(); answered = false; startedAt = Date()
+        // -I keeps the bundled Python away from anything else on the Mac, such as PYTHONPATH.
+        p.arguments = (python == Self.bundled() ? ["-I"] : []) + ["-u", "-B", script.path]
         p.standardInput = stdin; p.standardOutput = stdout; p.standardError = FileHandle.nullDevice
+        // One stream with one reader keeps the pieces of a long reply in order. A task for each piece does not: they overtake each other.
+        let (pieces, feed) = AsyncStream<Data>.makeStream()
         stdout.fileHandleForReading.readabilityHandler = { h in
             let d = h.availableData
-            if d.isEmpty { h.readabilityHandler = nil } else { Task { await self.receive(d, g) } }
+            if d.isEmpty { h.readabilityHandler = nil; feed.finish() } else { feed.yield(d) }
         }
+        Task { for await d in pieces { self.receive(d, g) } }
         p.terminationHandler = { _ in Task { await self.ended(g) } }
         // A write to a dead helper must come back as an error, not kill the app.
         signal(SIGPIPE, SIG_IGN)
@@ -136,10 +164,12 @@ actor DeviceBridge {
 
     private func receive(_ d: Data, _ g: Int) {
         guard g == generation else { return }
-        buffer.append(d)
-        while let nl = buffer.firstIndex(of: 10) {
-            let line = Data(buffer[buffer.startIndex..<nl])
-            buffer.removeSubrange(buffer.startIndex...nl)
+        answered = true
+        // Only the new piece can hold a line end: whatever was waiting has been searched already.
+        var rest = d[...]
+        while let nl = rest.firstIndex(of: 10) {
+            buffer.append(rest[rest.startIndex..<nl]); rest = rest[rest.index(after: nl)...]
+            let line = buffer; buffer = Data()
             guard let w = try? JSONDecoder().decode(Wire.self, from: line), let id = w.id, let c = waiting.removeValue(forKey: id) else { continue }
             if w.ok { c.resume(returning: Reply(data: w.data ?? .null, device: w.device, ms: w.ms ?? 0)) }
             else {
@@ -147,15 +177,24 @@ actor DeviceBridge {
                 c.resume(throwing: BridgeError(kind: kind, message: w.error ?? "The iPhone did not answer."))
             }
         }
+        buffer.append(rest)
     }
     private func ended(_ g: Int) {
         guard g == generation else { return }
+        // A bundled Python that dies without a word (blocked or damaged) is not tried again this session.
+        if runningBundled, !answered { Self.bundledFailed = true }
         process = nil; input = nil
         let w = waiting; waiting.removeAll()
         w.values.forEach { $0.resume(throwing: BridgeError(kind: .stopped, message: "The device helper stopped.")) }
     }
     private func expire(_ id: Int) {
-        waiting.removeValue(forKey: id)?.resume(throwing: BridgeError(kind: .timeout, message: "The iPhone did not answer in time."))
+        guard let c = waiting.removeValue(forKey: id) else { return }
+        // When macOS blocks the bundled Python it can hang instead of stopping. That is not the iPhone's fault, so do not say it is.
+        if runningBundled, !answered, process != nil, Date().timeIntervalSince(startedAt) >= Self.patience {
+            Self.bundledFailed = true; stop()
+            c.resume(throwing: BridgeError(kind: .stopped, message: "The built-in device helper did not start.")); return
+        }
+        c.resume(throwing: BridgeError(kind: .timeout, message: "The iPhone did not answer in time."))
     }
 
     func send(_ cmd: String, device: String? = nil, args: [String: JSON] = [:], timeout: Double = 30) async throws -> Reply {

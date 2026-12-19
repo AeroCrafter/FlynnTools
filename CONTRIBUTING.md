@@ -57,7 +57,7 @@ Run `xcodegen` to make the Xcode project, or `./Tools/phone.sh "iPhone name"` to
 
 ## Generated files
 
-`Mac/Core/Models.swift` comes from `Tools/models.py`, `Specs.swift` from `Tools/specs.py` and `JailbreakData.swift` from `Tools/jailbreaks.py`. Change the script, not the file.
+`Mac/Core/Models.swift` comes from `Tools/models.py`, `Specs.swift` from `Tools/specs.py` `JailbreakData.swift` from `Tools/jailbreaks.py` and `Mac/Resources/Data/appledb-iphone.json` from `Tools/appledb.py`. Change the script, not the file. The helper and the iPhone pictures inside the download are made by `Tools/python.sh` and `Tools/renders.sh`, and are not in Git.
 
 ## Releases
 

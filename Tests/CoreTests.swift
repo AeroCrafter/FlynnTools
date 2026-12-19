@@ -1,5 +1,8 @@
 import Foundation
 import CryptoKit
+import AppKit
+import ImageIO
+import AVFoundation
 
 /// Plain executable tests: XCTest is not available without Xcode.
 @main enum CoreTests {
@@ -119,7 +122,9 @@ print("iOS versions and jailbreaks")
             let repo = "https://github.com/\(Online.repo)/releases"
             func release(_ tag: String, _ host: String = repo) -> Data { Data(#"{"tag_name":"\#(tag)","html_url":"\#(repo)/tag/\#(tag)","body":"Notes","assets":[{"name":"FlynnTools-0.9.dmg","size":10,"browser_download_url":"\#(host)/download/a.dmg"},{"name":"FlynnTools-0.9.dmg.sha256","browser_download_url":"\#(host)/download/a.sha256"}]}"#.utf8) }
             let r = try? AppRelease.parse(release("v0.9")); expect(r?.version == "0.9" && r?.signature == nil && r?.isNewer(than: "0.10") == false && r?.isNewer(than: "0.2") == true, "a release is read and compared")
-            expect((try? AppRelease.parse(release("v0.9", "https://example.com"))) == nil, "a download from another site is refused")
+            let big = AppRelease(version: "9", notes: "", page: URL(string: "https://github.com")!, image: URL(string: "https://github.com")!, checksum: URL(string: "https://github.com")!, signature: nil, size: 420_000_000)
+        expect(big.mostBytes > 420_000_000 && big.mostBytes < 430_000_000, "a large update is allowed, but no more than the size GitHub lists")
+        expect((try? AppRelease.parse(release("v0.9", "https://example.com"))) == nil, "a download from another site is refused")
             expect((try? AppRelease.parse(release("v0.9; rm"))) == nil, "an odd version is refused")
             let key = Curve25519.Signing.PrivateKey(), pub = key.publicKey.rawRepresentation.base64EncodedString(), sum = String(repeating: "ab", count: 32)
             let sig = try! key.signature(for: UpdateCheck.message(version: "0.9", sha256: sum)).base64EncodedString()
@@ -258,6 +263,112 @@ print("iOS versions and jailbreaks")
             expect(b.hasTicket && b.ecid == "0x123456789abcde", "the ticket and ECID are found")
         }
         try FileManager.default.removeItem(at: bdir)
+        print("Device facts")
+        expect(DeviceFacts.region("ZP/A") == "Hong Kong and Macau" && DeviceFacts.region("LL/A") != nil && DeviceFacts.region("QQ/Z") == nil, "sales regions, and unknown codes stay unknown")
+        expect(DeviceFacts.partOrigin("MTP03") != nil && DeviceFacts.partOrigin("FTP03") != nil && DeviceFacts.partOrigin("3TP03") == nil, "part number origin letters")
+        expect(DeviceFacts.carrier("Optus_au") == "Optus (AU)" && DeviceFacts.country(mcc: "505") == "Australia" && DeviceFacts.country(mcc: "999") == nil, "carrier bundles and network countries")
+        let m1 = DeviceFacts.madeIn(serial: "ABCQ7DEFGHJK", launched: 2015)
+        expect(m1?.year == 2015 && m1?.week == 33, "a made-up 2015 serial decodes to the second half of 2015")
+        let m2 = DeviceFacts.madeIn(serial: "ABCC1DEFGHJK", launched: 2019)
+        expect(m2?.year == 2020 && m2?.week == 1, "the decade comes from the launch year")
+        expect(DeviceFacts.madeIn(serial: "ABCDEFGHJK", launched: 2022) == nil, "random 10-character serials say nothing")
+        let disk: JSON = .object(["TotalDiskCapacity": .number(128e9), "TotalDataCapacity": .number(111.6e9), "TotalDataAvailable": .number(82.1e9), "AmountDataAvailable": .number(5.4e9), "TotalSystemCapacity": .number(8.5e9)])
+        if let st = DeviceFacts.storage(disk, .object(["disk": .object(["PhotoUsage": .number(11.6e9)])])) {
+            expect(abs(st.system - 16.4e9) < 1e6 && abs(st.free - 5.4e9) < 1e6 && abs(st.clearable - 76.7e9) < 1e6, "storage: system volumes, free and purgeable")
+            expect(abs(st.used - 29.5e9) < 1e6 && abs(st.other - 17.9e9) < 1e6, "storage: the parts add up to the capacity")
+            expect(abs(st.system + st.used + st.clearable + st.free - 128e9) < 1e6, "storage bar fills exactly")
+        } else { expect(false, "storage parses") }
+        expect(DeviceFacts.capacityName(127.9e9) == "128 GB" && DeviceFacts.capacityName(1e12) == "1 TB" && DeviceFacts.capacityName(255.8e9) == "256 GB", "capacity names")
+        print("Hubs and guides")
+        for s in Section.allCases { expect(Hub.allCases.filter { $0.sections.contains(s) }.count == 1, "\(s.rawValue) is in exactly one hub") }
+        expect(Hub.allCases.allSatisfy { h in !h.sections.isEmpty && h.sections.allSatisfy { s in s.hub == h } }, "each section's hub lists it")
+        expect(Set(Guide.all.map(\.id)).count == Guide.all.count && Guide.all.allSatisfy { !$0.steps.isEmpty }, "guides have unique IDs and steps")
+        print("AppleDB")
+        expect(AppleDB.data != nil, "the bundled AppleDB file decodes")
+        expect(AppleDB.device("iPhone15,4")?.board == "D37AP" && AppleDB.device("iPhone15,4")?.soc == "A16", "AppleDB agrees with the phone's own board and chip")
+        expect(AppleDB.releases("iPhone15,4").count > 40 && AppleDB.releases("iPhone15,4").allSatisfy { !$0.isBeta }, "public releases for the iPhone 15")
+        expect(AppleDB.range("iPhone15,4")?.first.hasPrefix("17") == true, "the iPhone 15 shipped with iOS 17")
+        expect(AppleDB.baseband("iPhone15,4", build: "24B156") == "4.02.05", "the expected modem for iOS 27.2.1 matches the live phone")
+        for m in PhoneModel.all where AppleDB.device(m.productType) != nil { expect(AppleDB.device(m.productType)?.board?.uppercased().components(separatedBy: ", ").contains(m.board.uppercased()) == true, "\(m.productType) \(m.board) matches AppleDB") }
+        print("Identity and security checks")
+        var live = fixture()
+        live.info = json(#"{"ProductType":"iPhone15,4","HardwareModel":"D37AP","HardwarePlatform":"t8120","BuildVersion":"24B156","ProductVersion":"27.2.1","BasebandVersion":"4.02.05","PasswordProtected":false}"#)
+        live.details = json(#"{"RegulatoryModelNumber":"A3090","activationLock":true,"developerMode":true,"setupDone":true,"autoBoot":true,"screen":{"ScreenWidth":1179,"ScreenHeight":2556},"backup":{"WillEncrypt":false}}"#)
+        expect(["DEV-004", "DEV-005", "DEV-006", "STO-004", "CEL-004"].allSatisfy { state($0, live) == .passed }, "the live iPhone 15's identity checks pass")
+        expect(state("SEC-001", live) == .manual && state("SEC-002", live) == .inconclusive && state("SEC-003", live) == .manual && state("SEC-004", live) == .minor, "its security settings are reported, not failed, and an unlocked phone is never said to have no passcode")
+        expect(["SW-009", "SW-010", "DEV-007"].allSatisfy { state($0, live) == .passed }, "a public build, finished set-up and normal start-up pass")
+        var parts = live
+        parts.storage = json(#"{"TotalDiskCapacity":128000000000,"chip":{"status":"Ready","capacity":128000000000,"vendor":"Toshiba","cellType":"TLC","dies":4,"firmware":"591.40.3"}}"#)
+        parts.battery = json(#"{"port":{"PortControllerShortDetectCount":0,"PortControllerI2cErrCount":0,"PortControllerHvEnRecoveryCount":0,"PortControllerInpFetEnFailCount":0,"PortControllerHardResetCount":0}}"#)
+        expect(["STO-005", "STO-006", "CHG-006", "CHG-007"].allSatisfy { state($0, parts) == .passed }, "the live storage chip and port counters pass")
+        expect(DeviceFacts.chipLine(parts.storage!["chip"]!) == "Toshiba TLC storage chip, 4 dies, firmware 591.40.3, status Ready", "the storage chip is described plainly")
+        parts.storage = json(#"{"TotalDiskCapacity":128000000000,"chip":{"status":"Failed","capacity":256000000000}}"#)
+        parts.battery = json(#"{"port":{"PortControllerShortDetectCount":2,"PortControllerI2cErrCount":5}}"#)
+        expect(state("STO-005", parts) == .investigate && state("STO-006", parts) == .investigate && state("CHG-006", parts) == .minor && state("CHG-007", parts) == .minor, "a failing or swapped chip and port errors are reported")
+        expect(["STO-005", "STO-006", "CHG-006", "CHG-007"].allSatisfy { state($0, Snapshot()) == .inconclusive }, "no storage or port claim without a reading")
+        var beta = live
+        beta.info = json(#"{"ProductType":"iPhone15,4","BuildVersion":"24C5058a","ProductVersion":"27.3"}"#)
+        beta.details = json(#"{"setupDone":false,"autoBoot":false}"#)
+        expect(state("SW-009", beta) == .manual && state("SW-010", beta) == .manual && state("DEV-007", beta) == .investigate, "a beta, unfinished set-up and a phone that will stop in recovery are reported")
+        beta.info = json(#"{"ProductType":"iPhone15,4","BuildVersion":"24Z999","ProductVersion":"27.2.1"}"#)
+        expect(state("SW-009", beta) == .manual, "an unknown build for a known version needs a look")
+        beta.info = json(#"{"ProductType":"iPhone15,4","BuildVersion":"30A100","ProductVersion":"30.0"}"#)
+        expect(state("SW-009", beta) == .inconclusive, "a build newer than the list is not called wrong")
+        var odd = live
+        odd.info = json(#"{"ProductType":"iPhone15,4","HardwarePlatform":"t8130","BuildVersion":"24B156","BasebandVersion":"3.02.03","PasswordProtected":true}"#)
+        odd.details = json(#"{"RegulatoryModelNumber":"A9999","activationLock":false,"developerMode":false,"screen":{"ScreenWidth":1290,"ScreenHeight":2796},"backup":{"WillEncrypt":true}}"#)
+        odd.storage = json(#"{"TotalDiskCapacity":1000000000000}"#)
+        expect(state("DEV-004", odd) == .investigate && state("DEV-005", odd) == .manual && state("DEV-006", odd) == .manual && state("STO-004", odd) == .investigate && state("CEL-004", odd) == .investigate, "a swapped board, chip, modem or storage is flagged")
+        expect(["SEC-001", "SEC-002", "SEC-003", "SEC-004"].allSatisfy { state($0, odd) == .passed }, "safe settings pass")
+        expect(["DEV-004", "DEV-005", "DEV-006", "DEV-007", "STO-004", "CEL-004", "SEC-001", "SEC-002", "SEC-003", "SEC-004", "SW-009", "SW-010"].allSatisfy { state($0, Snapshot()) == .inconclusive }, "nothing is claimed without a reading")
+        expect(Set(Registry.checks.map(\.id)).count == Registry.checks.count, "check IDs are unique")
+        expect(JailbreakSigns.count(json(#"{"apps":[],"afc2":false}"#)) == 0 && JailbreakSigns.count(json(#"{"apps":["Sileo"],"afc2":true}"#)) == 2 && JailbreakSigns.count(nil) == nil, "the device page counts jailbreak signs from the helper's real reply")
+        print("Icon cache")
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 64, pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        for x in 0..<64 { for y in 0..<64 { rep.setColor(NSColor(red: CGFloat(x) / 64, green: CGFloat(y) / 64, blue: CGFloat((x * y) % 64) / 64, alpha: 1), atX: x, y: y) } }
+        let png = rep.representation(using: .png, properties: [:])!
+        expect(HomeScreenStore.whole(png), "a whole icon is kept")
+        var swapped = png; swapped.swapAt(png.count / 2, png.count / 2 + 1); var flipped = png; flipped[png.count / 2] ^= 1
+        expect(!HomeScreenStore.whole(flipped) && (swapped == png || !HomeScreenStore.whole(swapped)), "an icon with damage in the middle is refused")
+        expect(!HomeScreenStore.whole(png.prefix(png.count / 2)) && !HomeScreenStore.whole(Data("GIF89a".utf8)) && !HomeScreenStore.whole(Data()), "a cut-short or foreign file is refused")
+        expect(HomeScreenStore.file("com.example.app") == "com.example.app.png" && !HomeScreenStore.file("../../etc/x").contains("..") && !HomeScreenStore.file("a/b").contains("/"), "icon file names stay inside the cache folder")
+        print("Toolbox")
+        let tbox = FileManager.default.temporaryDirectory.appendingPathComponent("ft-toolbox-\(UUID())"); try FileManager.default.createDirectory(at: tbox, withIntermediateDirectories: true)
+        let tb_heic = tbox.appendingPathComponent("IMG_0001.heic")
+        let tb_pic = rep.cgImage!, tb_dst = CGImageDestinationCreateWithURL(tb_heic as CFURL, "public.heic" as CFString, 1, nil)!
+        CGImageDestinationAddImage(tb_dst, tb_pic, [kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 37.8, kCGImagePropertyGPSLatitudeRef: "S", kCGImagePropertyGPSLongitude: 144.9, kCGImagePropertyGPSLongitudeRef: "E"], kCGImagePropertyOrientation: 6] as CFDictionary)
+        expect(CGImageDestinationFinalize(tb_dst) && MediaTools.hasLocation(tb_heic), "a test HEIC with a location is made")
+        let tb_clean = try MediaTools.jpeg(tb_heic, into: tbox), tb_kept = try MediaTools.jpeg(tb_heic, into: tbox, removeLocation: false)
+        let tb_props = { (u: URL) in CGImageSourceCopyPropertiesAtIndex(CGImageSourceCreateWithURL(u as CFURL, nil)!, 0, nil) as! [CFString: Any] }
+        expect(tb_clean.lastPathComponent == "IMG_0001.jpg" && tb_kept.lastPathComponent == "IMG_0001 2.jpg", "copies never replace a file")
+        expect(!MediaTools.hasLocation(tb_clean) && MediaTools.hasLocation(tb_kept), "the location is removed only when asked")
+        expect(tb_props(tb_clean)[kCGImagePropertyOrientation] as? Int == 6 && (tb_props(tb_clean)[kCGImagePropertyPixelWidth] as? Int) == 64, "the copy keeps its size and orientation")
+        expect(FileManager.default.fileExists(atPath: tb_heic.path) && (try? FileManager.default.contentsOfDirectory(atPath: tbox.path).filter { $0.hasSuffix(".part") }.isEmpty) == true, "the original stays and no partial file is left")
+        expect((try? MediaTools.jpeg(tbox.appendingPathComponent("missing.heic"), into: tbox)) == nil, "a missing picture is an error, not an empty file")
+        let tb_wav = tbox.appendingPathComponent("tone.caf")
+        do {
+            let fmt = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!, file = try AVAudioFile(forWriting: tb_wav, settings: fmt.settings)
+            let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: 44100 * 5)!; buf.frameLength = 44100 * 5
+            for i in 0..<Int(buf.frameLength) { buf.floatChannelData![0][i] = Float(sin(Double(i) * 2 * .pi * 440 / 44100) * 0.3) }
+            try file.write(from: buf)
+        }
+        func tb_wait<T: Sendable>(_ work: @escaping @Sendable () async throws -> T) -> T? {
+            let done = DispatchSemaphore(value: 0); nonisolated(unsafe) var out: T?
+            Task.detached { out = try? await work(); done.signal() }; done.wait(); return out
+        }
+        let tb_tone = tb_wait { try await MediaTools.ringtone(tb_wav, start: 1, length: 2, into: tbox) }
+        let tb_len = tb_tone.flatMap { u in tb_wait { await MediaTools.duration(u) } } ?? nil
+        expect(tb_tone?.pathExtension == "m4r" && tb_tone?.lastPathComponent == "tone ringtone.m4r", "a ringtone is saved as .m4r")
+        expect(tb_len.map { abs($0 - 2) < 0.15 } == true, "it is the length asked for (\(tb_len.map { String(format: "%.2f", $0) } ?? "none") s)")
+        expect(tb_wait { try await MediaTools.ringtone(tb_heic, start: 0, length: 5, into: tbox) } == nil, "a picture is refused as a sound")
+        try FileManager.default.removeItem(at: tbox)
+        print("Firmware downloads")
+        expect(FirmwareStore.allowed("https://updates.cdn-apple.com/2026/x/iPhone_6.1_27.2.1_24B156_Restore.ipsw") != nil, "Apple's download host is allowed")
+        expect(FirmwareStore.allowed("https://evil.example/apple.com/x.ipsw") == nil && FirmwareStore.allowed("http://updates.cdn-apple.com/x.ipsw") == nil && FirmwareStore.allowed("https://notapple.com/x.ipsw") == nil && FirmwareStore.allowed("https://updates.cdn-apple.com/x.zip") == nil, "anything else is refused")
+        let dg = FileManager.default.temporaryDirectory.appendingPathComponent("ft-digest-\(UUID())")
+        try Data("abc".utf8).write(to: dg)
+        expect(try FirmwareStore.digest(dg, sha256: false) == "a9993e364706816aba3e25717850c26c9cd0d89d" && FirmwareStore.digest(dg, sha256: true) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "checksums match the standard test vectors")
+        try FileManager.default.removeItem(at: dg)
         print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED"); exit(failures == 0 ? 0 : 1)
     }
 }

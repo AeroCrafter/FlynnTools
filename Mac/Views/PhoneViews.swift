@@ -1,77 +1,5 @@
 import SwiftUI
 
-// MARK: Overview
-
-struct OverviewView: View {
-    @Environment(AppModel.self) private var app
-    @Environment(\.ft) private var t
-    @State private var editing = false
-    static let names = ["battery": "Battery condition", "charge": "Charge history", "concerns": "Needs attention", "storage": "Storage", "link": "Connection", "identity": "This iPhone"]
-    var body: some View {
-        Page("Overview", app.device.isConnected ? "Live readings from the connected iPhone." : "Connect an iPhone for live readings.") {
-            if !app.device.isConnected { Away() }
-            HStack {
-                Button(editing ? "Done" : "Arrange widgets") { editing.toggle() }.buttonStyle(FTButton())
-                if editing { Menu("Add widget") { ForEach(Self.names.keys.sorted().filter { !app.widgets.contains($0) }, id: \.self) { k in Button(Self.names[k]!) { app.widgets.append(k) } } }.fixedSize().disabled(app.widgets.count == Self.names.count); Text("Drag a widget onto another to move it.").font(t.font(12)).foregroundStyle(t.cDim) }
-            }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 340 * t.widgetScale), spacing: 14, alignment: .top)], alignment: .leading, spacing: 14) {
-                ForEach(app.widgets, id: \.self) { k in
-                    widget(k)
-                        .overlay(alignment: .topTrailing) { if editing { Button { app.widgets.removeAll { $0 == k } } label: { Image(systemName: "minus.circle.fill") }.buttonStyle(.plain).foregroundStyle(t.cBad).padding(8).accessibilityLabel("Remove \(Self.names[k] ?? k)") } }
-                        .draggable(k) { Text(Self.names[k] ?? k).padding(8) }
-                        .dropDestination(for: String.self) { items, _ in
-                            guard let from = items.first, from != k, let a = app.widgets.firstIndex(of: from), let b = app.widgets.firstIndex(of: k) else { return false }
-                            app.widgets.move(fromOffsets: [a], toOffset: b > a ? b + 1 : b); return true
-                        }
-                }
-            }
-        }
-    }
-    @ViewBuilder private func widget(_ k: String) -> some View {
-        let s = app.device.snap
-        switch k {
-        case "battery":
-            Panel("Battery condition", trailing: { Button("Open Battery Lab") { app.go(.battery) }.buttonStyle(.plain).font(t.font(12)).foregroundStyle(t.cAccent) }) {
-                HStack(alignment: .center, spacing: 18) {
-                    HealthDial(value: s.healthEstimate).frame(width: 112, height: 112)
-                    VStack(alignment: .leading, spacing: 9) {
-                        Fact(label: "Cycles", value: s.cycles.map { c in "\(c.formatted())" + (s.ratedCycles.map { " of \($0.formatted()) rated" } ?? "") })
-                        Fact(label: "Capacity now", value: s.nominalCapacity.map { String(format: "%.0f mAh", $0) })
-                        Fact(label: "Capacity when new", value: s.designCapacity.map { String(format: "%.0f mAh", $0) })
-                    }
-                }
-                Text("Estimated from the battery gauge. Apple's figure in Settings may differ.").font(t.font(11.5)).foregroundStyle(t.cDim)
-            }
-        case "charge":
-            let pts = app.device.currentSamples.filter { $0.time > .now.addingTimeInterval(-86400) }.compactMap { p in p.percent.map { (p.time, $0) } }
-            Panel("Charge, last 24 hours") { Series(points: pts, unit: "%", height: 148) }
-        case "concerns":
-            Panel("Needs attention", trailing: { Button(app.currentResults.isEmpty ? "Run a scan" : "See all") { if app.currentResults.isEmpty { app.go(.automated); Task { await app.scan(.standard) } } else { app.go(.intelligence) } }.buttonStyle(.plain).font(t.font(12)).foregroundStyle(t.cAccent) }) {
-                if app.currentResults.isEmpty { Text("No scan has been run on this iPhone since FlynnTools opened.").font(t.font(13)).foregroundStyle(t.cDim) }
-                else if app.concerns.isEmpty { Text("The automatic checks raised no concerns. Screen, cameras, sound and buttons still need your own checks.").font(t.font(13)).foregroundStyle(t.cDim) }
-                ForEach(app.concerns.prefix(4)) { c in VStack(alignment: .leading, spacing: 2) { HStack { Text(c.name).font(t.font(13, .medium)).foregroundStyle(t.cText); Spacer(); StateMark(state: c.outcome.state) }; Text(c.outcome.detected).font(t.font(12)).foregroundStyle(t.cDim) } }
-            }
-        case "storage":
-            Panel("Storage") {
-                HStack { Fact(label: "Capacity", value: s.storage?["TotalDiskCapacity"]?.double.map(Snapshot.gb)); Fact(label: "Free now", value: s.storage?["AmountDataAvailable"]?.double.map(Snapshot.gb)); Fact(label: "Available", value: s.storage?["TotalDataAvailable"]?.double.map(Snapshot.gb)) }
-                Text("The iPhone reports two free space figures. Settings, General, iPhone Storage is the one to trust.").font(t.font(11.5)).foregroundStyle(t.cDim)
-            }
-        case "link":
-            Panel("Connection") {
-                let x = s.pings.sorted()
-                HStack { Fact(label: "Link", value: app.device.transport); Fact(label: "Typical reply", value: x.isEmpty ? nil : String(format: "%.0f ms", x[x.count/2])); Fact(label: "Slowest reply", value: x.last.map { String(format: "%.0f ms", $0) }) }
-                ForEach(app.device.events.prefix(3), id: \.time) { e in Text("\(e.time.formatted(date: .omitted, time: .standard))  \(e.text)").font(t.digits(11.5, .regular)).foregroundStyle(t.cDim) }
-            }
-        case "identity":
-            Panel("This iPhone") {
-                HStack { Fact(label: "Model", value: s.modelName); Fact(label: "iOS", value: s.info?["ProductVersion"]?.string); Fact(label: "Chip", value: s.spec?.chip) }
-                HStack { Fact(label: "Activation", value: s.info?["ActivationState"]?.string); Fact(label: "Supervised", value: s.management?["supervised"]?.bool.map { $0 ? "Yes" : "No" }); Fact(label: "Part number", value: s.info?["ModelNumber"]?.string) }
-            }
-        default: EmptyView()
-        }
-    }
-}
-
 struct HealthDial: View {
     @Environment(\.ft) private var t
     let value: Double?
@@ -152,10 +80,10 @@ struct ExplorerView: View {
     var body: some View {
         let rows = list.filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) }.sorted(using: order)
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) { Text("Device Explorer").font(t.font(25, .semibold)).foregroundStyle(t.cText); Text("Apps you installed and the space each one uses. This list stays on your Mac and is never added to reports.").font(t.font(13)).foregroundStyle(t.cDim) }
+            VStack(alignment: .leading, spacing: 4) { Text("Apps").font(t.font(25, .semibold)).foregroundStyle(t.cText); Text("Apps you installed and the space each one uses. This list stays on your Mac and is never added to reports.").font(t.font(13)).foregroundStyle(t.cDim) }
             if !app.device.isConnected { Away() }
             HStack {
-                Button(app.device.apps.isEmpty ? "Load apps" : "Reload") { Task { await app.device.loadApps() } }.buttonStyle(FTButton(prominent: app.device.apps.isEmpty)).disabled(!app.device.isConnected || app.device.loadingApps)
+                Button(app.device.apps.isEmpty ? "Load apps" : "Reload") { Task { await app.device.loadApps(); await app.homeScreen.fetchIcons(app.device.apps.compactMap { $0["bundle"]?.string }, device: app.device.snap.phone) } }.buttonStyle(FTButton(prominent: app.device.apps.isEmpty)).disabled(!app.device.isConnected || app.device.loadingApps)
                 if app.device.loadingApps { ProgressView().controlSize(.small); Text("Measuring app sizes. This can take a minute.").font(t.font(12)).foregroundStyle(t.cDim) }
                 Spacer()
                 if !app.device.apps.isEmpty { Button("Save as spreadsheet") { let p = NSSavePanel(); p.allowedContentTypes = [.commaSeparatedText]; p.nameFieldStringValue = "iPhone apps.csv"; guard p.runModal() == .OK, let u = p.url else { return }; try? AppList.csv(app.device.apps).write(to: u, atomically: true, encoding: .utf8) }.buttonStyle(FTButton()).help("Useful as a list of what to reinstall") }
@@ -164,7 +92,8 @@ struct ExplorerView: View {
             if let p = app.device.problems["apps"] { Text(p).font(t.font(12.5)).foregroundStyle(t.cWarn) }
             if !app.device.apps.isEmpty {
                 Table(rows, sortOrder: $order) {
-                    TableColumn("App", value: \.name); TableColumn("Version", value: \.version).width(90)
+                    TableColumn("App", value: \.name) { r in HStack(spacing: 8) { Group { if let i = app.homeScreen.icons[r.id] { Image(nsImage: i).resizable() } else { RoundedRectangle(cornerRadius: 5).fill(t.cLine) } }.frame(width: 22, height: 22).clipShape(RoundedRectangle(cornerRadius: 5)); Text(r.name) } }
+                    TableColumn("Version", value: \.version).width(90)
                     TableColumn("App size", value: \.app) { Text(Snapshot.gb($0.app)).monospacedDigit() }.width(90)
                     TableColumn("Data", value: \.data) { Text(Snapshot.gb($0.data)).monospacedDigit() }.width(90)
                     TableColumn("Total", value: \.total) { Text(Snapshot.gb($0.total)).monospacedDigit() }.width(90)
@@ -172,6 +101,7 @@ struct ExplorerView: View {
                 }.scrollContentBackground(.hidden).clipShape(RoundedRectangle(cornerRadius: t.radius)).overlay(RoundedRectangle(cornerRadius: t.radius).strokeBorder(t.cLine))
             } else { Spacer() }
         }.padding(24)
+        .task(id: app.device.apps.count) { if !app.device.apps.isEmpty { await app.homeScreen.fetchIcons(app.device.apps.compactMap { $0["bundle"]?.string }, device: app.device.snap.phone) } }
     }
 }
 
@@ -271,7 +201,7 @@ struct ScanView: View {
                     Spacer()
                     if let n = app.scanNote { Text(n).font(t.font(12)).foregroundStyle(t.cDim) }
                 }
-                Text("\(Registry.checks.count) automatic checks are built so far. The long-term goal is \(Registry.target.formatted()). \(Registry.checks.filter { $0.maturity == .validated }.count) have been run against a real iPhone 15.").font(t.font(12)).foregroundStyle(t.cDim)
+                Text("\(Registry.checks.count) automatic checks are built. \(Registry.checks.filter { $0.maturity == .validated }.count) have been run against a real iPhone 15.").font(t.font(12)).foregroundStyle(t.cDim)
             }
             HStack {
                 Picker("Category", selection: $category) { Text("All categories").tag(String?.none); ForEach(Array(Set(Registry.checks.map(\.category))).sorted(), id: \.self) { Text($0).tag(Optional($0)) } }.fixedSize()

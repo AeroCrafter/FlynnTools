@@ -63,6 +63,8 @@ struct JailbreakSigns: Equatable {
     var apps: [String], extraFileAccess: Bool
     init(_ j: JSON) { apps = (j["apps"]?.array ?? []).compactMap(\.string); extraFileAccess = j["afc2"]?.bool ?? false }
     var found: Bool { !apps.isEmpty || extraFileAccess }
+    /// How many signs the helper reported, or nil when it has not answered yet.
+    static func count(_ j: JSON?) -> Int? { j.flatMap { $0["apps"]?.array != nil ? JailbreakSigns($0) : nil }.map { $0.apps.count + ($0.extraFileAccess ? 1 : 0) } }
     var summary: String {
         found ? "Found " + ((apps.isEmpty ? [] : [apps.joined(separator: ", ")]) + (extraFileAccess ? ["full file access over the cable, which normal iPhones never allow"] : [])).joined(separator: ", and ") + "."
               : "No jailbreak apps or file access found. A careful seller can hide these, so this is not proof. Restoring the phone in Finder removes any jailbreak."

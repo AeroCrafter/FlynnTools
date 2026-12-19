@@ -18,4 +18,4 @@
 - Interiors checked against photos for more models
 - Shared, anonymous pass marks built from many phones, only with each owner's permission
 
-The long-term goal is 3,560 checks. Each one has to answer a question nobody else's check answers, so the count will grow slowly.
+Each new check has to answer a question no other check answers, so the count will grow slowly.

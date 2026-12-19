@@ -1,45 +1,69 @@
 # FlynnTools
 
-Check an iPhone properly before you buy it, keep it or repair it. FlynnTools reads the phone from a Mac, and a companion app on the iPhone tests its own cameras, microphones, sensors and screen.
+A free, open control centre for your iPhone on the Mac. Connect a phone and everything about it is on one page. Then check it before you buy it, keep it or repair it, copy things off it, back it up, or look up any iPhone since the 6. A companion app on the iPhone tests its own cameras, microphones, sensors and screen.
 
-![The FlynnTools teardown view, showing an iPhone 15 separated into 14 labelled parts](docs/images/teardown.png)
+![The FlynnTools window before an iPhone is connected, with step-by-step guides](docs/images/window.jpg)
 
 - **No invented results.** Every result comes from a reading or your own answer. Anything not measured says "Not tested".
 - **Every limit is explained.** Each check says where its pass mark comes from, and whether that is physics, Apple or our own choice.
-- **Private.** There is no account, no tracking and no upload. Reports leave out serial numbers, phone numbers and the phone's name.
+- **Private.** There is no account and no tracking, and nothing is sent to us. Reports leave out serial numbers, phone numbers and the phone's name.
 
 ## What it does
 
+**The phone in front of you**
+
 | | |
 |---|---|
+| Device page | Model, iOS, activation and Activation Lock, part number and sales region, battery, storage and its chip, modem, SIM and more. Each line says where it comes from |
 | Phone Checkup | Decides whether to keep a new phone or buy a used one, with most of the work done for you |
-| 56 automatic checks | 32 from the Mac and 24 on the iPhone: battery, charging, storage, software, cameras, sound, Face ID, touch, sensors and radios |
-| iPhone Models | Every iPhone from the 6 to the 18 Pro Max, 47 in all, with Apple's specifications and a side by side comparison |
-| Teardown | A 3D drawing of each model that you can open and turn. Your phone's parts are marked by its test results |
-| SHSH Blobs | Saves real signing blobs for the versions Apple still signs, finds blobs already on the Mac, and says plainly whether a downgrade is possible |
-| Restart Reports | Reads why an iPhone restarted by itself and names the part to look at first |
-| Photo Rescue | Copies every photo and video in original quality, and carries on if the cable comes out |
-| Jailbreak | Lists the public jailbreaks for any model and iOS version, and looks for signs of one on a used phone |
+| 72 automatic checks | 48 from the Mac and 24 on the iPhone: battery, charging, storage, identity, software, security, cameras, sound, Face ID, touch, sensors and radios |
 | Battery and charging | Wear forecast, drain, heat, and a fair comparison of your chargers and cables |
-| System Log | What iOS is writing right now, with search |
+| Restart Reports | Reads why an iPhone restarted by itself and names the part to look at first |
+| Crash Reports and System Log | What has been crashing, and what iOS is writing right now, with search |
 | Repair Centre | Compares the phone before and after a repair |
-| Recovery mode | Warns you when an iPhone is stuck, tries to restart it, and says when iOS needs reinstalling |
-| Alerts | Optional notices about charge, heat and problems found in a weekly check |
+
+**What is on it**
+
+| | |
+|---|---|
+| Apps and Home Screen | Every app with its icon, size and growth, and the Home Screen as you arranged it |
+| Files | Browse the phone's media area and copy any file to the Mac |
+| Photo Rescue | Copies every photo and video in original quality, and carries on if the cable comes out |
+| Backup | A full local backup, the same kind Finder makes |
+
+**Firmware and recovery**
+
+| | |
+|---|---|
+| iOS & Firmware | Every iOS release for every iPhone, which ones Apple still allows, and downloads straight from Apple that are kept only if the checksum matches |
+| SHSH Blobs | Saves real signing blobs for the versions Apple still signs, finds blobs already on the Mac, and says plainly whether a downgrade is possible |
+| Recovery & DFU | Warns you when an iPhone is stuck, tries to restart it, and says when iOS needs reinstalling |
+| Jailbreak | Lists the public jailbreaks for any model and iOS version, and looks for signs of one on a used phone |
+
+**Without a phone**
+
+| | |
+|---|---|
+| Models | 47 iPhones, from the 6 to the 18 Pro Max and the Duo, in every colour, with Apple's specifications and hardware details. Compare up to four |
+| Teardown | A 3D drawing of each model that you can open and turn. Your phone's parts are marked by its test results |
+| Guides | 19 step-by-step guides, from the first connection to a wet phone or preparing one for sale |
+| Toolbox | Convert HEIC photos to JPEG without their location, and make ringtones |
 | Reports | PDF, JSON and CSV without personal identifiers |
 | `flynn` | The same checks in Terminal, with JSON for your own tools |
 
-![Eight of the 47 models FlynnTools can draw, from the iPhone 6 to the iPhone 18 Pro Max](docs/images/models.jpg)
+![The page for the iPhone Duo, with its picture, dates and Apple's specifications](docs/images/model-page.jpg)
+
+![The teardown view, showing an iPhone 15 separated into 14 labelled parts](docs/images/teardown.png)
 
 ## Install
 
 You need a Mac with macOS 14 or later. It has only been tried on an Apple silicon Mac with macOS 26, so please report problems on others.
 
-1. Download the `.dmg` from [Releases](https://github.com/YourGranpa849/FlynnTools/releases/latest) and drag FlynnTools to Applications.
+1. Download the `.dmg` from [Releases](https://github.com/YourGranpa849/FlynnTools/releases/latest) and drag FlynnTools to Applications. It is a large download (about 400 MB, 820 MB once installed), because the device helper and 800 pictures of iPhones are inside, so nothing has to be installed or fetched later.
 2. Open it. Apple has not checked this app, because that needs a paid developer account, so macOS blocks it the first time. Open System Settings, Privacy & Security, scroll down and choose Open Anyway.
-3. Press **Install the device helper**. This fetches [pymobiledevice3](https://pypi.org/project/pymobiledevice3/) into FlynnTools' own folder.
-4. Connect the iPhone with a cable, unlock it and tap Trust.
+3. Connect the iPhone with a cable, unlock it and tap Trust.
 
-Later versions install from Settings, Updates. Each download must match its checksum and a FlynnTools signature before it is used.
+Later versions install from Settings, Updates. Each download must match its checksum and a FlynnTools signature before it is used. **Coming from 0.4 or earlier?** Those versions refuse downloads this big, so install 0.5 by hand once.
 
 ### Build it yourself
 
@@ -47,6 +71,16 @@ This needs Xcode or the Command Line Tools. The app appears in `build/FlynnTools
 
 ```bash
 ./Tools/build.sh
+```
+
+That build asks you to install the device helper, and draws each iPhone picture the first time it is needed. To build them in, as the download does, run these first. The pictures can take an hour or more.
+
+```bash
+./Tools/python.sh
+```
+
+```bash
+./Tools/renders.sh
 ```
 
 ### iPhone app
@@ -89,6 +123,9 @@ Sizes, cameras and buttons in the 3D models follow Apple's specifications. Insid
 ## Known limits
 
 - FlynnTools is new. Its own pass marks come from very few phones.
+- A full backup has never been run to the end on a real phone. Check that yours appears in Finder before you rely on it.
+- The helper for Intel Macs has only been run on an Apple silicon Mac through Rosetta.
+- The USB-C port checks read counters Apple does not document, so they are marked experimental.
 - Restart Reports has not been tried on a phone that really had one. Which part each sensor sits on comes from repairers, not Apple.
 - The jailbreak list was collected on 17 December 2026 and is updated with the app. FlynnTools does not contain or run a jailbreak.
 - The wear forecast needs readings from 8 different days before it says anything.
@@ -103,8 +140,12 @@ Sizes, cameras and buttons in the 3D models follow Apple's specifications. Insid
 
 ## Privacy
 
-Nothing about you or your iPhone is uploaded. The Mac app goes online only when you check for updates (or turn on the daily check), ask which iOS versions Apple allows, install the device helper, or open a link. The helper removes identifiers before the Mac app receives anything. The serial number and the phone's name are read only when you press Reveal, and are never saved. The iPhone app opens one short connection to Apple over Wi-Fi and one over mobile data to prove that each works. Camera frames are measured and dropped. Test recordings are deleted once measured. Photos and videos are saved only when you choose to. Your position stays on the iPhone. Photo Rescue writes only to the folder you choose.
+There is no account, no tracking and no FlynnTools server. One feature sends anything about your phone: saving SHSH blobs gives Apple the phone's signing identifiers, as Finder does when it updates a phone. The Mac app goes online only when you ask it to: to check for updates, to see which iOS versions Apple allows, to download iOS, to save SHSH blobs, or to open a link. The serial number, IMEI and the phone's name are read only when you press Reveal, and are never saved. The iPhone app opens one short connection over Wi-Fi and one over mobile data to prove that each works.
+
+[PRIVACY.md](PRIVACY.md) lists everything FlynnTools reads, what it keeps and every address it contacts.
 
 ## Licence
 
-FlynnTools is free software under the [GNU General Public License 3.0](LICENSE). It talks to the iPhone through [pymobiledevice3](https://github.com/doronz88/pymobiledevice3), also GPL 3.0. The list of jailbreaks and iOS releases comes from [AppleDB](https://appledb.dev) ([MIT licence](docs/THIRD-PARTY.md)), and iOS signing status from [ipsw.me](https://ipsw.me). FlynnTools is not connected with or approved by Apple.
+FlynnTools is free software under the [GNU General Public License 3.0](LICENSE). It talks to the iPhone through [pymobiledevice3](https://github.com/doronz88/pymobiledevice3), also GPL 3.0. The list of jailbreaks, iOS releases and hardware details comes from [AppleDB](https://appledb.dev) (MIT), and iOS signing status from [ipsw.me](https://ipsw.me). Everything that is bundled, with its licence, is in [docs/THIRD-PARTY.md](docs/THIRD-PARTY.md).
+
+FlynnTools is not connected with or approved by Apple. iPhone and iOS are trademarks of Apple Inc.

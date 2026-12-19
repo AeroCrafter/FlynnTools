@@ -15,11 +15,35 @@ enum Audience: String, CaseIterable, Codable { case beginner = "Beginner", exper
     let chargers = ChargerStore()
     let lookups = LookupStore()
     let blobs = BlobStore()
+    let firmware = FirmwareStore()
+    let files = FilesStore()
+    let backups = BackupStore()
+    let homeScreen = HomeScreenStore()
     /// Set by a button that opens another page on a certain model.
     var wantedModel: String?
     /// A teardown part to open on, such as "battery".
     var wantedPart: String?
-    var section: Section = Section(rawValue: UserDefaults.standard.string(forKey: "section") ?? "") ?? .overview { didSet { UserDefaults.standard.set(section.rawValue, forKey: "section") } }
+    var section: Section = Section(rawValue: UserDefaults.standard.string(forKey: "section") ?? "") ?? .home {
+        didSet { UserDefaults.standard.set(section.rawValue, forKey: "section"); lastInHub[section.hub.rawValue] = section.rawValue }
+    }
+    /// The page last open in each hub, so going back to a hub returns to it.
+    private var lastInHub: [String: String] = UserDefaults.standard.dictionary(forKey: "lastInHub") as? [String: String] ?? [:] { didSet { UserDefaults.standard.set(lastInHub, forKey: "lastInHub") } }
+    func open(_ h: Hub) { go(lastInHub[h.rawValue].flatMap(Section.init(rawValue:)).flatMap { h.sections.contains($0) ? $0 : nil } ?? h.sections[0]) }
+    /// Set by a button that opens a guide.
+    var wantedGuide: String?
+    func openGuide(_ id: String) { wantedGuide = id; go(.guides) }
+    /// The colour the user chose for a phone. The iPhone does not report it in a form FlynnTools can read.
+    func colour(for s: Snapshot) -> String {
+        _ = colourVersion
+        let all = s.spec.map(PhoneAssembly.finishes)?.map(\.name) ?? []
+        if let p = s.phone, let c = UserDefaults.standard.string(forKey: "colour." + p), all.contains(c) { return c }
+        return all.first ?? ""
+    }
+    func setColour(_ c: String, for s: Snapshot) { if let p = s.phone { UserDefaults.standard.set(c, forKey: "colour." + p) }; colourVersion += 1 }
+    /// Changes when a colour is chosen, so views that read UserDefaults redraw.
+    private(set) var colourVersion = 0
+    /// Opens Command Centre on a power command, where it is confirmed before anything is sent.
+    func command(power: String) { if let c = FlynnCommand.all.first(where: { $0.power == power }) { pendingCommand = c.id; go(.commands) } }
     var audience: Audience = Audience(rawValue: UserDefaults.standard.string(forKey: "audience") ?? "") ?? .beginner { didSet { UserDefaults.standard.set(audience.rawValue, forKey: "audience") } }
     var compact = UserDefaults.standard.bool(forKey: "compact") { didSet { UserDefaults.standard.set(compact, forKey: "compact") } }
     var palette = false
@@ -30,7 +54,6 @@ enum Audience: String, CaseIterable, Codable { case beginner = "Beginner", exper
     var focusCheck: String?
     var pendingCommand: String?
     var reportID: UUID?
-    var widgets: [String] = UserDefaults.standard.stringArray(forKey: "widgets") ?? ["battery", "charge", "concerns", "storage", "link", "identity"] { didSet { UserDefaults.standard.set(widgets, forKey: "widgets") } }
 
     /// Runs a standard scan by itself when a week has passed since the last one for this phone.
     var weekly = UserDefaults.standard.bool(forKey: "weekly") { didSet { UserDefaults.standard.set(weekly, forKey: "weekly") } }

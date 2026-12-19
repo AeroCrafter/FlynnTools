@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 import UniformTypeIdentifiers
 
 // MARK: Repair
@@ -234,7 +235,7 @@ struct ThemeEditor: View {
             TextField("Name", text: bind(\.name)).textFieldStyle(.roundedBorder).frame(maxWidth: 300)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150))], alignment: .leading, spacing: 8) { colour("Background", \.background); colour("Panels", \.panel); colour("Lines", \.line); colour("Text", \.text); colour("Secondary text", \.dim); colour("Accent", \.accent); colour("Second graph", \.accent2); colour("Good", \.good); colour("Caution", \.warn); colour("Problem", \.bad) }
             if min(FTTheme.contrast(t.text, t.panel), FTTheme.contrast(t.dim, t.panel)) < 4.5 { Label("Some text will be hard to read against the panels.", systemImage: "exclamationmark.triangle").font(t.font(12.5)).foregroundStyle(t.cWarn) }
-            slide("Corners", \.radius, 0...28); slide("Text size", \.textScale, 0.85...1.35); slide("Panel opacity", \.panelOpacity, 0.2...1); slide("Animation speed", \.motion, 0...2); slide("Widget size", \.widgetScale, 0.8...1.4)
+            slide("Corners", \.radius, 0...28); slide("Text size", \.textScale, 0.85...1.35); slide("Panel opacity", \.panelOpacity, 0.2...1); slide("Animation speed", \.motion, 0...2)
             HStack { Picker("Typeface", selection: bind(\.face)) { ForEach(FTTheme.Face.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) } }; Picker("Graphs", selection: bind(\.graph)) { ForEach(FTTheme.GraphStyle.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) } } }.frame(maxWidth: 440)
             HStack { Toggle("Dark", isOn: bind(\.dark)); Toggle("Glass panels", isOn: bind(\.glass)); Toggle("Tinted sidebar", isOn: bind(\.sidebarTint)); Button(t.backgroundImage == nil ? "Background image" : "Remove image") { if t.backgroundImage != nil { var c = t; c.backgroundImage = nil; app.themes.update(c) } else { let p = NSOpenPanel(); p.allowedContentTypes = [.image]; if p.runModal() == .OK, let u = p.url { var c = t; c.backgroundImage = u.path; app.themes.update(c) } } }.buttonStyle(FTButton()) }
         }
@@ -244,19 +245,12 @@ struct ThemeEditor: View {
 // MARK: Toolbox and settings
 
 struct ToolboxView: View {
-    @Environment(AppModel.self) private var app
     @Environment(\.ft) private var t
     @State private var message: String?
-    private let guides: [(String, [String])] = [
-        ("Before you sell or give it away", ["Back up, then copy your photos with Photo Rescue.", "Unpair an Apple Watch if you have one.", "Open Settings, tap your name, then Sign Out. This turns off Find My and Activation Lock. Without it the next owner cannot use the phone.", "Open Settings, General, Transfer or Reset iPhone, Erase All Content and Settings.", "If you use an eSIM, choose to delete it. Take out a physical SIM.", "Remove the phone from your account at account.apple.com."]),
-        ("Before you buy a used one", ["Ask the seller to erase it in front of you. It must reach the Hello screen without asking for someone else's account.", "Connect it, open Phone Checkup and choose Used. Look at the battery, parts and jailbreak lines.", "Open Settings, General, About and read Parts and Service History.", "Dial *#06# and check the IMEI with the carrier or a police register for your country.", "Make a call, take a photo with every lens and try Face ID or Touch ID."]),
-        ("It got wet", ["Turn it off and unplug it. Do not charge it by cable.", "Wipe it dry and tap it gently with the port facing down.", "Leave it somewhere dry with moving air for at least 5 hours. Do not use rice, heat or compressed air.", "If it says liquid was detected in the connector, wait longer. Wireless charging is safe once the back is dry.", "Copy your photos off as soon as it works. Corrosion can take weeks to show."]),
-        ("It will not charge", ["Shine a light into the port. Remove lint with a wooden toothpick while the phone is off. Never use metal.", "Try a second cable, then a second charger.", "Run the cable and port test in Charging Lab.", "If only wireless charging works, the port or its cable needs inspection."]),
-        ("It restarts by itself", ["Run a scan and check Kernel panic reports.", "Update iOS, then note when it happens.", "Regular restarts every few minutes often point to a sensor or cable fault, so see a technician."]),
-        ("Face ID stopped after a repair", ["Open Settings, Face ID & Passcode and read the exact message.", "Check Parts and Service History for an unfinished repair.", "Return to whoever did the repair. The Face ID parts are paired to the phone."]),
-        ("The screen is lifting", ["Stop charging and stop using the phone. A swollen battery can push the screen up.", "Do not press it back down.", "Take it to Apple or a repair shop."])]
     var body: some View {
-        Page("Toolbox", "Offline guides and a camera target you can print or show full size on this Mac.") {
+        Page("Toolbox", "Small tools that run entirely on this Mac. Nothing is uploaded and your originals are never changed.") {
+            PhotoConverter()
+            RingtoneMaker()
             Panel("Camera sharpness target") {
                 HStack(alignment: .top, spacing: 18) {
                     SharpnessTarget().frame(width: 240, height: 170)
@@ -269,7 +263,109 @@ struct ToolboxView: View {
                     }
                 }
             }
-            ForEach(guides, id: \.0) { g in Panel(g.0) { ForEach(Array(g.1.enumerated()), id: \.offset) { i, s in HStack(alignment: .firstTextBaseline) { Text("\(i + 1).").monospacedDigit().foregroundStyle(t.cDim); Text(s).foregroundStyle(t.cText).fixedSize(horizontal: false, vertical: true) }.font(t.font(13)) } } }
+        }
+    }
+}
+
+/// HEIC (or any picture) to JPEG, with the location taken out of the copies by default.
+struct PhotoConverter: View {
+    @Environment(\.ft) private var t
+    @State private var removeLocation = true
+    @State private var busy = false
+    @State private var result: String?
+    @State private var folder: URL?
+    var body: some View {
+        Panel("Convert photos to JPEG") {
+            Text("iPhone photos are HEIC, which some websites and older computers cannot open. This makes JPEG copies at high quality, keeping the date and camera details.").font(t.font(13)).foregroundStyle(t.cDim).fixedSize(horizontal: false, vertical: true)
+            Toggle("Remove the location from the copies", isOn: $removeLocation).font(t.font(13))
+            HStack(spacing: 10) {
+                Button("Choose photos…") { run() }.buttonStyle(FTButton(prominent: true)).disabled(busy)
+                if busy { ProgressView().controlSize(.small) }
+                if let f = folder, !busy { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([f]) }.buttonStyle(FTButton()) }
+            }
+            if let r = result { Text(r).font(t.font(12.5)).foregroundStyle(t.cText).fixedSize(horizontal: false, vertical: true) }
+        }
+    }
+    private func run() {
+        let pick = NSOpenPanel(); pick.allowsMultipleSelection = true; pick.allowedContentTypes = [.image]; pick.message = "Choose the photos to convert"
+        guard pick.runModal() == .OK, !pick.urls.isEmpty else { return }
+        let dest = NSOpenPanel(); dest.canChooseDirectories = true; dest.canChooseFiles = false; dest.canCreateDirectories = true; dest.prompt = "Save here"; dest.message = "Choose where the JPEG copies go"
+        dest.directoryURL = pick.urls[0].deletingLastPathComponent()
+        guard dest.runModal() == .OK, let out = dest.url else { return }
+        let files = pick.urls, strip = removeLocation
+        busy = true; result = nil; folder = out
+        Task.detached {
+            var made = 0, located = 0, failed: [String] = []
+            for f in files {
+                if MediaTools.hasLocation(f) { located += 1 }
+                do { _ = try MediaTools.jpeg(f, into: out, removeLocation: strip); made += 1 } catch { failed.append(f.lastPathComponent) }
+            }
+            let text = "Made \(made) JPEG cop\(made == 1 ? "y" : "ies")." + (located > 0 ? (strip ? " Removed the location from \(located)." : " \(located) still carr\(located == 1 ? "ies" : "y") a location.") : "") + (failed.isEmpty ? "" : " Could not convert: \(failed.prefix(5).joined(separator: ", "))\(failed.count > 5 ? " and \(failed.count - 5) more" : "").")
+            await MainActor.run { busy = false; result = text }
+        }
+    }
+}
+
+/// Cut up to 30 seconds of a song or sound into an iPhone ringtone (.m4r).
+struct RingtoneMaker: View {
+    @Environment(\.ft) private var t
+    @State private var source: URL?
+    @State private var total: Double = 0
+    @State private var start: Double = 0
+    @State private var length: Double = 20
+    @State private var player: AVAudioPlayer?
+    @State private var playing = false
+    @State private var stopper: Task<Void, Never>?
+    @State private var busy = false
+    @State private var result: String?
+    @State private var made: URL?
+    var body: some View {
+        Panel("Make a ringtone") {
+            Text("Choose a song or sound you own that is not copy-protected, pick up to 30 seconds, and FlynnTools saves it as an iPhone ringtone.").font(t.font(13)).foregroundStyle(t.cDim).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button(source == nil ? "Choose a sound…" : "Choose another…") { choose() }.buttonStyle(FTButton(prominent: source == nil))
+                if let s = source { Text(s.lastPathComponent).font(t.font(12.5)).foregroundStyle(t.cText).lineLimit(1); Text(clock(total)).font(t.digits(12)).foregroundStyle(t.cDim) }
+            }
+            if source != nil, total >= 1 {
+                HStack { Text("Starts at").frame(width: 70, alignment: .leading); Slider(value: $start, in: 0...max(total - 1, 0.1)); Text(clock(start)).font(t.digits(12)).frame(width: 52) }.font(t.font(12.5))
+                HStack { Text("Length").frame(width: 70, alignment: .leading); Slider(value: $length, in: 1...min(MediaTools.longestTone, max(total - start, 1)), step: 1); Text("\(Int(length)) s").font(t.digits(12)).frame(width: 52) }.font(t.font(12.5))
+                HStack(spacing: 10) {
+                    Button(playing ? "Stop" : "Play this part") { toggle() }.buttonStyle(FTButton())
+                    Button("Save ringtone…") { save() }.buttonStyle(FTButton(prominent: true)).disabled(busy)
+                    if busy { ProgressView().controlSize(.small) }
+                    if let m = made { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([m]) }.buttonStyle(FTButton()) }
+                }
+            }
+            if let r = result { Text(r).font(t.font(12.5)).foregroundStyle(t.cText).fixedSize(horizontal: false, vertical: true) }
+            if made != nil { Text("To put it on the iPhone, connect it with a cable, select it in Finder's sidebar, and drag the .m4r file onto its window. Then choose it in Settings, Sounds & Haptics.").font(t.font(12)).foregroundStyle(t.cDim).fixedSize(horizontal: false, vertical: true) }
+        }
+        .onDisappear { player?.stop(); stopper?.cancel(); playing = false }
+    }
+    private func clock(_ s: Double) -> String { String(format: "%d:%02d", Int(s) / 60, Int(s) % 60) }
+    private func choose() {
+        let p = NSOpenPanel(); p.allowedContentTypes = [.audio]; p.message = "Choose a song or sound"
+        guard p.runModal() == .OK, let u = p.url else { return }
+        player?.stop(); stopper?.cancel(); playing = false; made = nil; result = nil
+        Task { let d = await MediaTools.duration(u) ?? 0; source = u; total = d; start = 0; length = min(20, max(1, d.rounded(.down)))
+            if d < 1 { result = "That file has no sound FlynnTools can read." } }
+    }
+    private func toggle() {
+        if playing { player?.stop(); stopper?.cancel(); playing = false; return }
+        guard let u = source, let p = try? AVAudioPlayer(contentsOf: u) else { result = "That file cannot be played. It may be copy-protected."; return }
+        p.currentTime = start; p.play(); player = p; playing = true
+        let span = length
+        stopper?.cancel(); stopper = Task { try? await Task.sleep(for: .seconds(span)); if !Task.isCancelled { p.stop(); playing = false } }
+    }
+    private func save() {
+        guard let u = source else { return }
+        let dest = NSOpenPanel(); dest.canChooseDirectories = true; dest.canChooseFiles = false; dest.canCreateDirectories = true; dest.prompt = "Save here"; dest.directoryURL = u.deletingLastPathComponent()
+        guard dest.runModal() == .OK, let out = dest.url else { return }
+        busy = true; result = nil
+        let from = start, span = length
+        Task {
+            do { let f = try await MediaTools.ringtone(u, start: from, length: span, into: out); made = f; result = "Saved \(f.lastPathComponent)." }
+            catch { result = error.localizedDescription }
+            busy = false
         }
     }
 }
@@ -306,7 +402,7 @@ struct SettingsView: View {
                 Button("Show stored files") { NSWorkspace.shared.open(FTPaths.support) }.buttonStyle(FTButton())
             }
             Panel("Device helper") { Fact(label: "Status", value: DeviceBridge.interpreter() == nil ? "Not installed" : "Ready"); if DeviceBridge.interpreter() == nil { HelperPanel() }; Text("FlynnTools talks to the iPhone through pymobiledevice3, a separate open-source program (GPL 3.0).").font(t.font(12.5)).foregroundStyle(t.cDim) }
-            Panel("What is built") { Text("\(Registry.checks.count) automatic checks, \(GuidedStep.all(for: app.device.snap.spec).count) guided checks for this model and one live cable test. Goal: \(Registry.target.formatted()).").font(t.font(13)).foregroundStyle(t.cText) }
+            Panel("What is built") { Text("\(Registry.checks.count) automatic checks, \(GuidedStep.all(for: app.device.snap.spec).count) guided checks for this model and one live cable test. \(Registry.checks.filter { $0.maturity == .validated }.count) of the automatic checks have been run against a real iPhone 15.").font(t.font(13)).foregroundStyle(t.cText) }
         }
     }
 }

@@ -24,6 +24,8 @@ struct BatterySample: Codable, Identifiable, Equatable {
 struct Snapshot: Codable {
     var phone: String?
     var info: JSON?, infoTime: Date?
+    /// Activation Lock, regulatory model, carriers, storage breakdown and the rest of the device page.
+    var details: JSON?, detailsTime: Date?
     var battery: JSON?, batteryTime: Date?
     var storage: JSON?, storageTime: Date?
     var management: JSON?, managementTime: Date?
@@ -78,6 +80,12 @@ struct Snapshot: Codable {
     private var appsPhone: String?
 
     var isConnected: Bool { if case .connected = link { true } else { false } }
+    /// Connected, but the first full reading has not finished. The app shows "Reading" until it has.
+    var isReading: Bool {
+        guard isConnected else { return false }
+        func settled(_ v: JSON?, _ cmd: String) -> Bool { v != nil || problems[cmd] != nil }
+        return !(settled(snap.info, "info") && settled(snap.battery, "battery") && settled(snap.storage, "storage") && settled(snap.details, "details"))
+    }
     var transport: String? { if case .connected(let t) = link { t } else { nil } }
 
     init() { loadSamples() }
@@ -119,16 +127,20 @@ struct Snapshot: Codable {
             // Never mix readings from two phones.
             if changed { snap = Snapshot(phone: id); apps = []; appsTime = nil; earlierSizes = nil; identity = nil; problems = [:] }
             setLink(.connected(pick["transport"]?.string ?? "Unknown"))
+            var batteryRead = false
             if full || changed || snap.info == nil {
+                // The device page waits for these four, so they come first.
                 await fetch("info", id) { self.snap.info = $0; self.snap.infoTime = .now }
+                await fetch("battery", id) { self.snap.battery = $0; self.snap.batteryTime = .now; self.record() }; batteryRead = true
                 await fetch("storage", id) { self.snap.storage = $0; self.snap.storageTime = .now }
+                await fetch("details", id) { self.snap.details = $0; self.snap.detailsTime = .now }
                 await fetch("management", id) { self.snap.management = $0; self.snap.managementTime = .now }
                 await fetch("backup", id) { self.snap.backup = $0 }
                 await fetch("jailbreak_signs", id) { self.snap.signs = $0 }
                 await fetch("crashes", id) { self.snap.crashes = $0; self.snap.crashTime = .now }
             }
             if full || changed || fast { await fetch("companion", id) { self.snap.companion = $0; self.snap.companionTime = .now } }
-            await fetch("battery", id) { self.snap.battery = $0; self.snap.batteryTime = .now; self.record() }
+            if !batteryRead { await fetch("battery", id) { self.snap.battery = $0; self.snap.batteryTime = .now; self.record() } }
             await fetch("ping", id) { if let v = $0["roundTripMs"]?.double { self.snap.pings = Array((self.snap.pings + [v]).suffix(60)) } }
         } catch let e as BridgeError {
             if e.kind == .helperMissing { setLink(.helperMissing) } else { setLink(.away(e.message)) }

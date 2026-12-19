@@ -35,8 +35,13 @@ class Service:
 class Files(Service):
     """A stand-in for the phone's photo and report folders."""
     tree, short = {}, False
-    async def listdir(self, path): return sorted({k[len(path) + 1:].split("/")[0] for k in self.tree if k.startswith(path + "/")})
-    async def stat(self, path): return {"st_ifmt": "S_IFREG", "st_size": len(self.tree[path]), "st_mtime": datetime.datetime.fromtimestamp(1_700_000_000)}
+    async def listdir(self, path):
+        top = path.rstrip("/") + "/"
+        return sorted({k[len(top):].split("/")[0] for k in self.tree if k.startswith(top)})
+    async def stat(self, path):
+        if path not in self.tree:
+            return {"st_ifmt": "S_IFDIR", "st_size": 0, "st_mtime": datetime.datetime.fromtimestamp(1_700_000_000)}
+        return {"st_ifmt": "S_IFREG", "st_size": len(self.tree[path]), "st_mtime": datetime.datetime.fromtimestamp(1_700_000_000)}
     async def fopen(self, path): self.data = io.BytesIO(self.tree[path][:10] if self.short else self.tree[path]); return 1
     async def fread(self, _, size): return self.data.read(size)
     async def fclose(self, _): pass
@@ -225,6 +230,67 @@ class Helper(unittest.TestCase):
             self.assertEqual([p.name for p in pathlib.Path(folder).iterdir()], ["100APPLE"])     # nothing half finished is left
             for bad in ("/var/mobile/x", "/DCIM/../x"):
                 self.assertEqual(ask("media_copy", path=bad, to=folder + "/c")[0]["kind"], "refused")
+
+    def test_files_browse_and_copy_without_changing_the_phone(self):
+        Files.tree = {"/DCIM/100APPLE/IMG_1.HEIC": b"a" * 2_000_000, "/Books/b.epub": b"e" * 10}
+        top = ask("files_list", path="/")[0]["data"]
+        self.assertEqual([(e["name"], e["folder"]) for e in top["entries"]], [("Books", True), ("DCIM", True)])
+        inner = ask("files_list", path="/DCIM/100APPLE")[0]["data"]["entries"]
+        self.assertEqual([(e["name"], e["size"], e["folder"]) for e in inner], [("IMG_1.HEIC", 2_000_000, False)])
+        self.assertEqual(ask("files_list", path="/DCIM/../private")[0]["kind"], "refused")
+        with tempfile.TemporaryDirectory() as folder:
+            to = folder + "/IMG_1.HEIC"
+            self.assertEqual(ask("files_copy", path="/DCIM/100APPLE/IMG_1.HEIC", to=to)[0]["data"], {"copied": to, "bytes": 2_000_000})
+            self.assertEqual(pathlib.Path(to).read_bytes(), b"a" * 2_000_000)
+            self.assertEqual(int(pathlib.Path(to).stat().st_mtime), 1_700_000_000)
+            self.assertEqual(ask("files_copy", path="/DCIM/100APPLE/IMG_1.HEIC", to=to)[0]["kind"], "refused")     # never replaces a file
+            self.assertEqual(ask("files_copy", path="/DCIM", to=folder + "/d")[0]["kind"], "refused")              # folders are not copied
+            self.assertEqual(ask("files_copy", path="/Books/b.epub", to="relative/b.epub")[0]["kind"], "refused")
+            Files.short = True
+            self.assertFalse(ask("files_copy", path="/DCIM/100APPLE/IMG_1.HEIC", to=folder + "/short.HEIC")[0]["ok"])
+            Files.short = False
+            self.assertEqual(sorted(p.name for p in pathlib.Path(folder).iterdir()), ["IMG_1.HEIC"])     # nothing half finished is left
+        self.assertEqual(sorted(Files.tree), ["/Books/b.epub", "/DCIM/100APPLE/IMG_1.HEIC"])
+
+    def test_backup_needs_the_exact_phone_and_a_real_folder(self):
+        self.assertEqual(ask("backup_start", to="/tmp/x")[0]["kind"], "refused")
+        self.assertEqual(ask("backup_start", device="x", to="relative")[0]["kind"], "refused")
+        self.assertEqual(ask("backup_start", device="x", to="/tmp/../etc")[0]["kind"], "refused")
+        p = ask("backup_progress")[0]["data"]
+        self.assertFalse(p["running"])
+
+    def test_details_carry_no_identifiers(self):
+        reply, raw = ask("details")
+        self.assertTrue(reply["ok"], raw)
+        for secret in ("F2LXK0ABCD", "350000000000000", "+61 400 000 000", "aa:bb:cc:dd:ee:ff", "Sam's iPhone", str(0x123456789abcde), "0123456789"):
+            self.assertNotIn(secret, raw)
+
+    def test_storage_chip_drops_identifiers(self):
+        nvme = {"AppleNANDStatus": "Ready", "Model Number": "APPLE SSD AP0128Z", "Firmware Revision": "591.40.3", "Serial Number": "SECRET-SERIAL",
+                "Controller Characteristics": {"vendor-name": "Toshiba         ", "cell-type": 3, "capacity": 128000000000, "controller-unique-id": "0ba0222201ccb62b", "num-dip": 4, "manufacturer-id": b"x" * 8}}
+        chip = ft.storage_chip(nvme)
+        self.assertEqual(chip, {"status": "Ready", "model": "APPLE SSD AP0128Z", "firmware": "591.40.3", "vendor": "Toshiba", "cellType": "TLC", "capacity": 128000000000, "dies": 4})
+        self.assertNotIn("SECRET", json.dumps(chip)); self.assertNotIn("0ba02222", json.dumps(chip))
+        self.assertIsNone(ft.storage_chip(None)); self.assertIsNone(ft.storage_chip({}))
+
+    def test_only_whole_icons_are_kept(self):
+        import struct, zlib
+        def chunk(kind, body): return struct.pack(">I", len(body)) + kind + body + b"\0\0\0\0"
+        png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", b"\0" * 13) + chunk(b"IDAT", zlib.compress(b"\0" * 400)) + chunk(b"IEND", b"")
+        self.assertTrue(ft._whole_png(png))
+        self.assertFalse(ft._whole_png(png[:40]))                       # cut short
+        self.assertFalse(ft._whole_png(png[:-12]))                      # no IEND
+        broken = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", b"\0" * 13) + chunk(b"IDAT", zlib.compress(b"\0" * 400)[:6]) + chunk(b"IEND", b"")
+        self.assertFalse(ft._whole_png(broken))                         # image data does not unpack
+        self.assertFalse(ft._whole_png(b"GIF89a"))
+
+    def test_home_screen_keeps_only_names_and_bundles(self):
+        page = [{"bundleIdentifier": "com.example.a", "displayName": "A", "iconModDate": 1, "bundleVersion": "9"},
+                {"displayName": "Work", "listType": "folder", "iconLists": [[{"bundleIdentifier": "com.example.b", "displayName": "B"}]]},
+                {"elements": [{"containerBundleIdentifier": "com.example.c", "uniqueIdentifier": "x"}], "gridSize": "small", "iconType": "custom"},
+                {"displayIdentifier": "clip-1", "displayName": "News"}, "junk"]
+        self.assertEqual([ft._home_item(x) for x in page], [{"app": "com.example.a", "name": "A"}, {"folder": "Work", "apps": [{"app": "com.example.b", "name": "B"}]},
+                                                             {"widget": ["com.example.c"], "size": "small"}, {"clip": "News"}, None])
 
     def test_log_starts_drains_and_stops(self):
         async def go():

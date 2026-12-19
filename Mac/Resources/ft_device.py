@@ -35,7 +35,7 @@ INFO_KEYS = [
     "TimeZone", "TimeZoneOffsetFromUTC", "TimeIntervalSince1970", "ActivationState",
     "BasebandVersion", "BasebandStatus", "FirmwareVersion", "PasswordProtected",
     "SIMStatus", "SIMTrayStatus", "SIM1IsEmbedded", "SIM2IsEmbedded",
-    "TelephonyCapability", "Uses24HourClock", "HasSiDP", "ProductionSOC", "BrickState",
+    "TelephonyCapability", "Uses24HourClock", "HasSiDP", "ProductionSOC", "BrickState", "HumanReadableProductVersionString", "BasebandActivationTicketVersion", "PartitionType",
 ]
 BATTERY_KEYS = [
     "CurrentCapacity", "CycleCount", "Voltage", "Amperage", "InstantAmperage", "Temperature",
@@ -72,6 +72,11 @@ class Refused(Exception):
 
 class NoDevice(Exception):
     kind = "no_device"
+
+
+# Counters kept by the USB-C port controller since the phone last started.
+PORT_KEYS = ("PortControllerAttachCount", "PortControllerDetachCount", "PortControllerShortDetectCount", "PortControllerHardResetCount",
+             "PortControllerI2cErrCount", "PortControllerHvEnRecoveryCount", "PortControllerInpFetEnFailCount")
 
 
 def pick(source, keys):
@@ -148,10 +153,75 @@ async def cmd_info(args):
     return out
 
 
+DISK_EXTRA_KEYS = ["PhotoUsage", "CameraUsage", "CalendarUsage", "NotesUsage", "VoicemailUsage", "MediaCacheUsage",
+                   "WebAppCacheUsage", "AmountRestoreAvailable", "AmountDataReserved"]
+
+
+async def _value(ld, key=None, domain=None):
+    """One lockdown value, or None when this iPhone does not have it."""
+    try:
+        return await ld.get_value(domain=domain, key=key)
+    except Exception:
+        return None
+
+
+def _flag(raw):
+    """NVRAM flags arrive as bytes such as b'YES' or b'true'."""
+    if not isinstance(raw, (bytes, bytearray)):
+        return None
+    text = bytes(raw).rstrip(b"\x00").decode("ascii", "replace").strip().lower()
+    return {"yes": True, "true": True, "1": True, "no": False, "false": False, "0": False}.get(text)
+
+
+async def cmd_details(args):
+    """Everything else the device page shows, each value checked against a real iPhone 15 on iOS 27.
+    No identifier is read here: serial numbers, IMEI, ICCID, phone numbers and addresses stay on the phone."""
+    ld = await S.connect(args.get("device"))
+    out = {}
+    for key in ("RegulatoryModelNumber", "DeviceEnclosureColor", "DeviceColor", "MobileSubscriberCountryCode", "MobileSubscriberNetworkCode"):
+        v = await _value(ld, key)
+        if isinstance(v, (str, int)) and not isinstance(v, bool):
+            out[key] = v
+    bundles = await _value(ld, "CarrierBundleInfoArray") or []
+    names = []
+    for b in bundles if isinstance(bundles, list) else []:
+        ident = str(b.get("CFBundleIdentifier") or "")
+        if ident.startswith("com.apple."):
+            names.append({"bundle": ident[len("com.apple."):], "version": str(b.get("CFBundleVersion") or "")})
+    out["carrierBundles"] = names
+    nv = await _value(ld, "NonVolatileRAM") or {}
+    if isinstance(nv, dict):
+        out["activationLock"] = _flag(nv.get("fm-activation-locked"))
+        out["findMyStatus"] = _flag(nv.get("fm-spstatus"))
+        out["otaUpdateType"] = bytes(nv["ota-updateType"]).rstrip(b"\x00").decode("ascii", "replace") if isinstance(nv.get("ota-updateType"), (bytes, bytearray)) else None
+        out["autoBoot"] = _flag(nv.get("auto-boot"))
+    disk = await _value(ld, domain="com.apple.disk_usage.factory") or {}
+    out["disk"] = pick(disk, DISK_EXTRA_KEYS)
+    backup = await _value(ld, domain="com.apple.mobile.backup") or {}
+    out["backup"] = pick(backup, ["CloudBackupEnabled", "WillEncrypt", "RequiresEncryption"])
+    intl = await _value(ld, domain="com.apple.international") or {}
+    out["language"], out["locale"] = intl.get("Language"), intl.get("Locale")
+    buddy = await _value(ld, domain="com.apple.PurpleBuddy") or {}
+    out["setupDone"] = buddy.get("SetupDone") if isinstance(buddy.get("SetupDone"), bool) else None
+    last = buddy.get("SetupLastExit")
+    out["setupLastExit"] = last.isoformat() if hasattr(last, "isoformat") else (str(last) if last else None)
+    wl = await _value(ld, domain="com.apple.mobile.wireless_lockdown") or {}
+    out["wifiSync"] = wl.get("EnableWifiConnections") if isinstance(wl.get("EnableWifiConnections"), bool) else None
+    itunes = await _value(ld, domain="com.apple.mobile.iTunes") or {}
+    out["screen"] = pick(itunes, ["ScreenWidth", "ScreenHeight", "ScreenScaleFactor"])
+    restrict = await _value(ld, domain="com.apple.mobile.restriction") or {}
+    out["restrictions"] = pick(restrict, ["ProhibitAppDelete", "ProhibitAppInstall"])
+    sync = await _value(ld, domain="com.apple.mobile.data_sync") or {}
+    out["syncSources"] = {k: v.get("Sources") for k, v in sync.items() if isinstance(v, dict) and isinstance(v.get("Sources"), list)}
+    dev = await _value(ld, "DeveloperModeStatus", "com.apple.security.mac.amfi")
+    out["developerMode"] = dev if isinstance(dev, bool) else None
+    return {k: v for k, v in out.items() if v is not None}
+
+
 async def cmd_identity(args):
     """Shown only when the user presses Reveal. The app never stores or exports it."""
     ld = await S.connect(args.get("device"))
-    return pick(await ld.get_value(), ["DeviceName", "SerialNumber"])
+    return pick(await ld.get_value(), ["DeviceName", "SerialNumber", "InternationalMobileEquipmentIdentity", "InternationalMobileEquipmentIdentity2"])
 
 
 async def cmd_battery(args):
@@ -165,6 +235,9 @@ async def cmd_battery(args):
     out["adapter"] = pick(raw.get("AdapterDetails"), ADAPTER_KEYS)
     out["power"] = pick(raw.get("PowerTelemetryData"), POWER_KEYS)
     out["charger"] = pick(raw.get("ChargerData"), CHARGER_KEYS)
+    ports = raw.get("PortControllerInfo")
+    if isinstance(ports, list) and ports and isinstance(ports[0], dict):
+        out["port"] = pick(ports[0], PORT_KEYS)
     return out
 
 
@@ -175,9 +248,33 @@ async def cmd_backup(args):
     return {"cloud": v.get("CloudBackupEnabled"), "encrypted": v.get("WillEncrypt")}
 
 
+CELL_TYPES = {1: "SLC", 2: "MLC", 3: "TLC", 4: "QLC"}
+
+
+def storage_chip(nvme):
+    """The storage chip as its controller describes it. Allow-listed: the controller's unique ID and serial number are never copied."""
+    if not isinstance(nvme, dict):
+        return None
+    c = nvme.get("Controller Characteristics") if isinstance(nvme.get("Controller Characteristics"), dict) else {}
+    text = lambda v: v.strip() if isinstance(v, str) and v.strip() else None
+    out = {"status": text(nvme.get("AppleNANDStatus")), "model": text(nvme.get("Model Number")), "firmware": text(nvme.get("Firmware Revision")),
+           "vendor": text(c.get("vendor-name")), "cellType": CELL_TYPES.get(c.get("cell-type")) if isinstance(c.get("cell-type"), int) else None,
+           "capacity": c.get("capacity") if isinstance(c.get("capacity"), int) and not isinstance(c.get("capacity"), bool) else None,
+           "encryption": text(c.get("Encryption Type")), "dies": c.get("num-dip") if isinstance(c.get("num-dip"), int) else None}
+    return {k: v for k, v in out.items() if v is not None} or None
+
+
 async def cmd_storage(args):
     ld = await S.connect(args.get("device"))
-    return pick(await ld.get_value(domain="com.apple.disk_usage"), DISK_KEYS)
+    out = pick(await ld.get_value(domain="com.apple.disk_usage"), DISK_KEYS)
+    try:
+        async with DiagnosticsService(ld) as diag:
+            chip = storage_chip(await diag.ioregistry(ioclass="AppleEmbeddedNVMeController"))
+        if chip:
+            out["chip"] = chip
+    except Exception:
+        pass  # Older phones use another controller; the disk figures still stand.
+    return out
 
 
 async def cmd_apps(args):
@@ -318,6 +415,192 @@ async def cmd_media_copy(args):
         if os.path.exists(part):
             os.remove(part)
     return {"bytes": done}
+
+
+def _safe_phone_path(path):
+    """A path inside the phone's media area. Anything climbing out of it is refused."""
+    path = "/" + str(path or "/").strip("/")
+    if ".." in path.split("/"):
+        raise Refused("That path is not allowed.")
+    return path
+
+
+async def cmd_files_list(args):
+    """One folder of the phone's media area (photos, downloads, recordings, books). Read-only."""
+    path = _safe_phone_path(args.get("path"))
+    ld = await S.connect(args.get("device"))
+    out = []
+    async with await media(ld) as afc:
+        names = await afc.listdir(path)
+        for name in sorted(names)[:3000]:
+            if name in (".", ".."):
+                continue
+            try:
+                info = await afc.stat(path.rstrip("/") + "/" + name)
+            except Exception:
+                continue
+            out.append({"name": name, "folder": info.get("st_ifmt") == "S_IFDIR", "size": info.get("st_size", 0),
+                        "time": info["st_mtime"].timestamp() if hasattr(info.get("st_mtime"), "timestamp") else None})
+    return {"path": path, "entries": out, "truncated": len(names) > 3000}
+
+
+async def cmd_files_copy(args):
+    """Copies one file from the phone's media area to the Mac. Nothing on the phone changes."""
+    import os
+    source, target = _safe_phone_path(args.get("path")), str(args.get("to"))
+    if not os.path.isabs(target) or ".." in target.split("/"):
+        raise Refused("Choose a folder on this Mac.")
+    if os.path.exists(target):
+        raise Refused("A file with that name is already there.")
+    ld = await S.connect(args.get("device"))
+    part = target + ".part"
+    try:
+        async with await media(ld) as afc:
+            info = await afc.stat(source)
+            if info.get("st_ifmt") != "S_IFREG":
+                raise Refused("Only files can be copied.")
+            handle = await afc.fopen(source)
+            try:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                done = 0
+                with open(part, "wb") as out:
+                    while done < info["st_size"]:
+                        block = await afc.fread(handle, min(1 << 20, info["st_size"] - done))
+                        if not block:
+                            break
+                        out.write(block)
+                        done += len(block)
+            finally:
+                await afc.fclose(handle)
+        if done != info["st_size"]:
+            raise RuntimeError("The copy stopped early. Nothing was kept.")
+        os.replace(part, target)
+        mtime = info.get("st_mtime")
+        if hasattr(mtime, "timestamp"):
+            os.utime(target, (mtime.timestamp(), mtime.timestamp()))
+        return {"copied": target, "bytes": done}
+    finally:
+        if os.path.exists(part):
+            os.remove(part)
+
+
+def _home_item(x):
+    """One Home Screen item as app, folder, widget or web clip. Only names and bundle IDs are kept."""
+    if not isinstance(x, dict):
+        return None
+    name = x.get("displayName") if isinstance(x.get("displayName"), str) else None
+    if isinstance(x.get("iconLists"), list) and x.get("listType") is not None:
+        apps = [i for page in x["iconLists"] if isinstance(page, list) for i in (_home_item(a) for a in page) if i and "app" in i]
+        return {"folder": name or "Folder", "apps": apps}
+    if isinstance(x.get("elements"), list):
+        kinds = [e.get("containerBundleIdentifier") or e.get("bundleIdentifier") for e in x["elements"] if isinstance(e, dict)]
+        return {"widget": [k for k in kinds if isinstance(k, str)], "size": x.get("gridSize") if isinstance(x.get("gridSize"), str) else None}
+    if isinstance(x.get("bundleIdentifier"), str):
+        return {"app": x["bundleIdentifier"], "name": name}
+    if isinstance(x.get("displayIdentifier"), str):
+        return {"clip": name or "Web clip"}
+    return None
+
+
+async def cmd_home_screen(args):
+    """The Home Screen as the owner arranged it: dock, pages, folders and widgets. Read-only."""
+    from pymobiledevice3.services.springboard import SpringBoardServicesService
+    ld = await S.connect(args.get("device"))
+    async with SpringBoardServicesService(ld) as sb:
+        state = await sb.get_icon_state()
+        metrics = await sb.get_homescreen_icon_metrics()
+    lists = [l for l in (state or []) if isinstance(l, list)]
+    tidy = lambda l: [i for i in (_home_item(x) for x in l) if i]
+    return {"dock": tidy(lists[0]) if lists else [], "pages": [tidy(l) for l in lists[1:]],
+            "columns": metrics.get("homeScreenIconColumns"), "rows": metrics.get("homeScreenIconRows")}
+
+
+def _whole_png(data):
+    """True only for a complete PNG: every chunk present, IEND at the end, and the image data unpacks.
+    A damaged icon would draw as noise."""
+    import struct, zlib
+    if not isinstance(data, (bytes, bytearray)) or data[:8] != b"\x89PNG\r\n\x1a\n":
+        return False
+    i, image = 8, b""
+    while i + 12 <= len(data):
+        size, kind = struct.unpack(">I", data[i:i + 4])[0], data[i + 4:i + 8]
+        if i + 12 + size > len(data):
+            return False
+        if kind == b"IDAT":
+            image += data[i + 8:i + 8 + size]
+        if kind == b"IEND":
+            try:
+                zlib.decompress(image)
+                return True
+            except zlib.error:
+                return False
+        i += 12 + size
+    return False
+
+
+async def cmd_app_icons(args):
+    """App icons as PNG, for up to 60 apps at a time. Read-only."""
+    import base64
+    from pymobiledevice3.services.springboard import SpringBoardServicesService
+    wanted = [b for b in (args.get("bundles") or []) if isinstance(b, str)][:60]
+    ld = await S.connect(args.get("device"))
+    out = {}
+    async with SpringBoardServicesService(ld) as sb:
+        for b in wanted:
+            for _ in range(2):
+                try:
+                    png = await sb.get_icon_pngdata(b)
+                except Exception:
+                    break
+                if _whole_png(png) and len(png) < 2_000_000:
+                    out[b] = base64.b64encode(png).decode("ascii")
+                    break
+    return {"icons": out}
+
+
+BACKUP = {"task": None, "percent": 0.0, "error": None, "done": False, "folder": None, "started": None}
+
+
+async def cmd_backup_start(args):
+    """A full local backup into a folder on this Mac, the same kind Finder makes. Reads the phone, changes nothing on it.
+    If the phone has backup encryption turned on, the backup is encrypted with that password."""
+    import os
+    folder = str(args.get("to") or "")
+    if not os.path.isabs(folder) or ".." in folder.split("/"):
+        raise Refused("Choose a folder on this Mac.")
+    if BACKUP["task"] is not None and not BACKUP["task"].done():
+        raise Refused("A backup is already running.")
+    if not args.get("device"):
+        raise Refused("Choose the exact iPhone to back up.")
+    from pymobiledevice3.services.mobilebackup2 import Mobilebackup2Service
+    ld = await S.connect(args["device"])
+    BACKUP.update(percent=0.0, error=None, done=False, folder=folder, started=time.time())
+
+    async def run():
+        try:
+            async with Mobilebackup2Service(ld) as mb:
+                await mb.backup(full=bool(args.get("full", True)), backup_directory=folder,
+                                progress_callback=lambda p: BACKUP.update(percent=float(p)))
+            BACKUP.update(done=True, percent=100.0)
+        except asyncio.CancelledError:
+            BACKUP.update(error="Cancelled. The unfinished backup can be deleted.")
+        except Exception as problem:
+            BACKUP.update(error=sanitize(str(problem)) or type(problem).__name__)
+    BACKUP["task"] = asyncio.get_running_loop().create_task(run())
+    return {"started": True}
+
+
+async def cmd_backup_progress(args):
+    t = BACKUP["task"]
+    return {"running": t is not None and not t.done(), "percent": BACKUP["percent"], "error": BACKUP["error"],
+            "done": BACKUP["done"], "seconds": time.time() - BACKUP["started"] if BACKUP["started"] else None}
+
+
+async def cmd_backup_cancel(args):
+    t = BACKUP["task"]
+    if t is not None and not t.done():
+        t.cancel()
+    return {"cancelled": True}
 
 
 LOG = {"task": None, "lines": None, "error": None}
@@ -622,7 +905,7 @@ async def handle(line):
         if fn is None:
             raise Refused("Unknown command.")
         args = req.get("args") or {}
-        retry = req.get("cmd") not in ("power", "exit_recovery")   # never repeat a change
+        retry = req.get("cmd") not in ("power", "exit_recovery", "backup_start", "files_copy")   # never repeat a change
         for attempt in range(2):
             try:
                 data = await asyncio.wait_for(fn(args), args.get("timeout", TIMEOUT))

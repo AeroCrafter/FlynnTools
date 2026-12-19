@@ -27,10 +27,11 @@ struct QuickCheck: Codable {
 
     // MARK: Automatic
 
-    static let order = ["NEW-BAT", "DEV-002", "SW-001", "SW-002", "SW-003", "SW-006", "CHG-001", "USB", "STO-001", "CEL-001", "SW-004", "DEV-001"]
+    static let order = ["NEW-BAT", "DEV-002", "SW-001", "SEC-001", "SW-002", "SW-003", "SW-006", "SW-009", "DEV-007", "CHG-001", "USB", "STO-001", "CEL-001", "SW-004", "DEV-001"]
     static let required: Set<String> = ["NEW-BAT", "SW-001", "SW-002"]
     private static let titles = ["DEV-002": "Sold as new", "SW-001": "Activated", "SW-002": "Not controlled by an organisation", "SW-003": "No hidden profiles", "SW-006": "Not jailbroken", "CHG-001": "Charges from the cable",
-                                 "STO-001": "Storage size", "CEL-001": "Mobile modem responds", "SW-004": "No crash history", "DEV-001": "Hardware codes match"]
+                                 "STO-001": "Storage size", "CEL-001": "Mobile modem responds", "SW-004": "No crash history", "DEV-001": "Hardware codes match",
+                                 "SEC-001": "Activation Lock off", "SW-009": "A normal iOS release", "DEV-007": "Starts up normally"]
 
     /// FlynnTools' own limits. Apple publishes none for an unused phone, so a miss asks a question before it blames the battery.
     static func newBattery(_ s: Snapshot, used: Bool = false) -> Line {
@@ -52,7 +53,9 @@ struct QuickCheck: Codable {
             guard let c = Registry.check(id) else { continue }
             let o = c.run(s), serious = (isUsed ? ["SW-002"] : ["DEV-002", "SW-002", "SW-006"]).contains(id)
             let mark: Mark = switch o.state { case .passed: .good; case .failed: .bad; case .investigate: serious ? .bad : .attention; case .minor, .manual: .attention; default: .waiting }
-            fresh.append(Line(id: id, title: isUsed && id == "DEV-002" ? "How Apple sold it" : title, detail: id == "CHG-001" && mark == .waiting && s.external != true ? "Plug the phone into this Mac with its cable." : o.detected, mark: mark))
+            let detail = id == "CHG-001" && mark == .waiting && s.external != true ? "Plug the phone into this Mac with its cable."
+                : id == "SEC-001" && mark == .attention ? o.detected + " Fine on your own phone. Buying it? The seller must sign out of their Apple Account in Settings before you pay." : o.detected
+            fresh.append(Line(id: id, title: isUsed && id == "DEV-002" ? "How Apple sold it" : title, detail: detail, mark: mark))
         }
         readPhone(s.companion)
         let usb = transport == "USB"

@@ -3,8 +3,10 @@ import SceneKit
 /// iPhone Duo, drawn opened flat with the inside screen facing +Z. The outside follows Apple's sizes.
 /// Apple states two batteries, a titanium body, Touch ID in the side button and two rear cameras. The hinge and the layout inside are drawn by eye.
 extension PhoneAssembly {
+    /// Width and height opened flat, in mm.
+    static let foldingOpen: (w: CGFloat, h: CGFloat) = (164.6, 117.8)
     static func folding(_ m: PhoneShape) -> [TeardownPart] {
-        let w: CGFloat = 164.6, h: CGFloat = 117.8, d: CGFloat = 5.2, half = w / 2, r: CGFloat = 10.5, k: CGFloat = 0.52
+        let w: CGFloat = foldingOpen.w, h: CGFloat = foldingOpen.h, d: CGFloat = 5.2, half = w / 2, r: CGFloat = 10.5, k: CGFloat = 0.52
         let metal = Mat.pbr(m.frame, metal: 0.92, rough: 0.36)
         func leaf(_ s: CGFloat, _ inset: CGFloat) -> NSBezierPath { Kit.squircle(half - 1.2 - inset * 2, h - inset * 2, max(r - inset, 2), cx: s * (half / 2 + 0.4)) }
         func thin(_ n: SCNNode, turn: CGFloat = 0) -> SCNNode { let o = SCNNode(); o.name = n.name; n.scale = SCNVector3(1, 1, k); if turn != 0 { n.eulerAngles.z = turn }; o.addChildNode(n); return o }

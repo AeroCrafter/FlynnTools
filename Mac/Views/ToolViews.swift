@@ -28,40 +28,112 @@ struct ModelsView: View {
         // The section test leaves the request alone when a button here is opening another page with it.
         .onChange(of: app.wantedModel, initial: true) { if app.section == .models, let w = app.wantedModel { picked = w; q = ""; app.wantedModel = nil } }
     }
-    private var detail: some View {
-        let against = PhoneSpec.named(other)
-        let rows = facts(spec), right = against.map(facts)
-        return VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(spec.name).font(t.font(25, .semibold)).foregroundStyle(t.cText).accessibilityAddTraits(.isHeader)
-                Text("From Apple's published specifications. Model codes \(spec.identifiers.joined(separator: ", ")).").font(t.font(13)).foregroundStyle(t.cDim)
+    private var detail: some View { ModelDetail(spec: spec) }
+}
+
+extension Color {
+    /// From 0xRRGGBB.
+    init(rgb: Int) { self.init(red: Double((rgb >> 16) & 0xFF) / 255, green: Double((rgb >> 8) & 0xFF) / 255, blue: Double(rgb & 0xFF) / 255) }
+}
+
+/// One model: pictures in every colour, Apple's specifications, AppleDB's hardware details and every iOS it can run.
+struct ModelDetail: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.ft) private var t
+    let spec: PhoneSpec
+    @State private var colour = ""
+    @State private var angle = PhoneRender.Angle.frontSide
+    var body: some View {
+        let finishes = PhoneAssembly.finishes(spec), shown = finishes.contains { $0.name == colour } ? colour : (finishes.first?.name ?? "")
+        let codes = spec.identifiers, db = codes.compactMap { AppleDB.device($0) }
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .top, spacing: 24) {
+                VStack(spacing: 10) {
+                    PhonePicture(spec: spec, colour: shown, angle: angle).frame(width: 240, height: 320)
+                    Picker("View", selection: $angle) { Text("Front").tag(PhoneRender.Angle.front); Text("Angle").tag(PhoneRender.Angle.frontSide); Text("Back").tag(PhoneRender.Angle.back); Text("Back angle").tag(PhoneRender.Angle.backSide) }.pickerStyle(.segmented).labelsHidden().frame(width: 260)
+                    HStack(spacing: 8) {
+                        ForEach(finishes, id: \.name) { f in
+                            Button { colour = f.name } label: { Circle().fill(Color(rgb: f.back)).frame(width: 22, height: 22).overlay(Circle().strokeBorder(f.name == shown ? t.cAccent : t.cLine, lineWidth: f.name == shown ? 2.5 : 1)) }.buttonStyle(.plain).help(f.name).accessibilityLabel(f.name)
+                        }
+                    }
+                    Text(shown).font(t.font(12.5, .medium)).foregroundStyle(t.cDim)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(spec.name).font(t.font(28, .bold)).foregroundStyle(t.cText).accessibilityAddTraits(.isHeader)
+                    Text("\(String(spec.year)) · \(spec.chip) · \(spec.storage.joined(separator: ", "))").font(t.font(14)).foregroundStyle(t.cDim)
+                    if spec.name == app.device.snap.spec?.name { Label("The connected iPhone is this model", systemImage: "checkmark.circle.fill").font(t.font(12.5, .medium)).foregroundStyle(t.cGood) }
+                    HStack(spacing: 18) {
+                        Fact(label: "Announced", value: db.first?.announced)
+                        Fact(label: "Released", value: db.first?.released)
+                        Fact(label: "Discontinued", value: db.first.map { $0.discontinued ?? "Still sold" })
+                    }.padding(.top, 6)
+                    HStack(spacing: 18) {
+                        Fact(label: "First iOS", value: codes.compactMap { AppleDB.range($0)?.first }.min { Version($0) < Version($1) })
+                        Fact(label: "Newest iOS", value: codes.compactMap { AppleDB.range($0)?.last }.max { Version($0) < Version($1) })
+                        Fact(label: "Releases", value: codes.first.map { "\(AppleDB.releases($0).count)" })
+                    }
+                    HStack(spacing: 10) {
+                        Button("Compare") { app.go(.compare) }.buttonStyle(FTButton(prominent: true))
+                        Button("iOS versions") { app.go(.firmware) }.buttonStyle(FTButton())
+                        Button("3D teardown") { app.wantedModel = spec.name; app.go(.teardown) }.buttonStyle(FTButton())
+                        if let u = URL(string: spec.source) { Link("Apple's page", destination: u).buttonStyle(FTButton()) }
+                    }.padding(.top, 8)
+                }
             }
-            HStack(spacing: 10) {
-                Button("Open the 3D teardown") { app.wantedModel = spec.name; app.go(.teardown) }.buttonStyle(FTButton(prominent: true))
-                Button("Jailbreak options") { app.wantedModel = spec.name; app.go(.jailbreak) }.buttonStyle(FTButton())
-                Link("Apple's page", destination: URL(string: spec.source)!).buttonStyle(FTButton())
-                Spacer()
-                Picker("Compare with", selection: $other) { Text("Nothing").tag(""); ForEach(PhoneSpec.all.filter { $0.name != spec.name }, id: \.name) { Text($0.name).tag($0.name) } }.frame(width: 260)
-            }
-            Panel {
-                Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 9) {
-                    if let against { GridRow { Text(""); Text(spec.name).font(t.font(12.5, .semibold)); Text(against.name).font(t.font(12.5, .semibold)) }.foregroundStyle(t.cText) }
-                    ForEach(Array(rows.enumerated()), id: \.offset) { i, f in
-                        let r = right?[i].1, differs = r != nil && r != f.1
-                        GridRow {
-                            Text(f.0).foregroundStyle(t.cDim).frame(width: 130, alignment: .leading)
-                            Text(f.1).foregroundStyle(t.cText).fontWeight(differs ? .semibold : .regular).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                            if let r { Text(r).foregroundStyle(differs ? t.cText : t.cDim).fontWeight(differs ? .semibold : .regular).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading) }
-                        }.font(t.font(12.5))
+            Panel("Apple's specifications") {
+                Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 8) {
+                    ForEach(Array(spec.facts.enumerated()), id: \.offset) { _, f in
+                        GridRow { Text(f.0).foregroundStyle(t.cDim).frame(width: 150, alignment: .leading); Text(f.1).foregroundStyle(t.cText).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading) }.font(t.font(12.5))
                     }
                 }
-                if right != nil { Text("Differences are in bold.").font(t.font(11.5)).foregroundStyle(t.cDim) }
+                Text("From \(spec.source)").font(t.font(11)).foregroundStyle(t.cDim).textSelection(.enabled)
+            }
+            Panel("Identifiers") {
+                Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 8) {
+                    GridRow { Text("Model code").foregroundStyle(t.cDim); Text("Board").foregroundStyle(t.cDim); Text("Chip ID").foregroundStyle(t.cDim); Text("A-numbers").foregroundStyle(t.cDim) }.font(t.font(11.5, .medium))
+                    ForEach(codes, id: \.self) { c in
+                        let d = AppleDB.device(c)
+                        GridRow {
+                            Text(c).font(t.digits(12.5, .medium))
+                            Text(d?.board ?? PhoneModel.all.filter { $0.productType == c }.map(\.board).joined(separator: ", ")).font(t.digits(12.5, .regular))
+                            Text(d?.cpid ?? "–").font(t.digits(12.5, .regular))
+                            Text(d?.models?.joined(separator: ", ") ?? "–").font(t.font(12.5)).fixedSize(horizontal: false, vertical: true)
+                        }.foregroundStyle(t.cText).textSelection(.enabled)
+                    }
+                }
+                Text("The model code and board are what the phone itself reports. The A-number is printed on the box and in Settings, General, About. Boards, chip IDs and A-numbers come from AppleDB.").font(t.font(11)).foregroundStyle(t.cDim).fixedSize(horizontal: false, vertical: true)
+            }
+            if let hw = db.first(where: { $0.info?.isEmpty == false }) {
+                Panel("Hardware (AppleDB)") {
+                    Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 8) {
+                        ForEach(Self.lines(hw), id: \.0) { k, v in
+                            GridRow { Text(k).foregroundStyle(t.cDim).frame(width: 170, alignment: .leading); Text(v).foregroundStyle(t.cText).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading) }.font(t.font(12.5))
+                        }
+                    }
+                    Text("From AppleDB, a community database (MIT licence). Apple does not publish memory sizes, so treat those as reported by others.").font(t.font(11)).foregroundStyle(t.cDim)
+                }
             }
         }
+        .onChange(of: spec.name) { colour = ""; angle = .frontSide }
     }
-    private func facts(_ s: PhoneSpec) -> [(String, String)] {
-        let all = IOSRelease.list(for: s.identifiers)
-        return s.facts + [("First iOS", all.last?.version ?? "Unknown"), ("Newest iOS", (IOSRelease.newest(for: s.identifiers)?.version ?? "Unknown") + " (on \(IOSRelease.collected))")]
+    /// AppleDB's blocks as readable lines, in a fixed order.
+    static func lines(_ d: AppleDB.Device) -> [(String, String)] {
+        let order = ["SoC", "Cores", "Memory", "Power", "Connectivity", "Sensors", "Display"]
+        let skip: Set<String> = ["SoC", "Storage"]
+        var out: [(String, String)] = []
+        for type in order {
+            guard let b = d.block(type) else { continue }
+            for (k, v) in b.sorted(by: { $0.key < $1.key }) where !skip.contains(k) {
+                let text: String? = v.string ?? v.int.map { "\($0)" } ?? v.array?.compactMap(\.string).joined(separator: ", ")
+                guard let text, !text.isEmpty else { continue }
+                let names = ["CPU_Core_Count": "CPU cores", "GPU_Core_Count": "GPU cores", "Neural_Engine_Core_Count": "Neural Engine cores", "Performance_Cores": "Performance cores", "Efficiency_Cores": "Efficiency cores",
+                             "Manufacturing_Process": "Made on", "RAM": "Memory", "Battery_Life": "Battery life", "Back_Camera": "Main camera", "Front_Camera": "Front camera", "Ultrawide_Camera": "Ultra Wide camera",
+                             "Telephoto_Camera": "Telephoto camera", "Other": "Other sensors", "Color_Gamut": "Colour range", "Peak_Brightness": "Peak brightness", "Refresh_Rate": "Refresh rate", "Screen_Size": "Screen size"]
+                let label = names[k] ?? k.replacingOccurrences(of: "_", with: " ")
+                out.append((out.contains { $0.0 == label } ? "\(type) \(label)" : label, text.replacingOccurrences(of: #"(\d)(GB|MB|TB)\b"#, with: "$1 $2", options: .regularExpression)))
+            }
+        }
+        return out
     }
 }
 

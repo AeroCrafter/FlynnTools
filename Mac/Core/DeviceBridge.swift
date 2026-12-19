@@ -99,7 +99,8 @@ actor DeviceBridge {
         var info = utsname(); uname(&info)
         let machine = withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
         let arch = machine.hasPrefix("arm64") ? "arm64" : "x86_64"
-        guard let res = Bundle.main.resourceURL ?? script()?.deletingLastPathComponent() else { return nil }
+        // Beside the helper script, which is found from the app and from `flynn` alike. Bundle.main is not the app when `flynn` runs.
+        guard let res = script()?.deletingLastPathComponent() else { return nil }
         let u = res.appendingPathComponent("python/\(arch)/bin/python3")
         return FileManager.default.isExecutableFile(atPath: u.path) && !bundledFailed ? u : nil
     }

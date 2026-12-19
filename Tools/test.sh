@@ -15,3 +15,6 @@ cp Tests/fake_helper.py $B/Resources/ft_device.py
 printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v python3)" > $P/python3; chmod +x $P/python3
 swiftc $FT_FLAGS -O $core Tests/BridgeTests.swift -o $B/MacOS/BridgeTests
 $B/MacOS/BridgeTests
+# `flynn` runs from Helpers, and often through a link, and has to find the same helper.
+mkdir -p $B/Helpers; cp $B/MacOS/BridgeTests $B/Helpers/flynn; ln -sf "$PWD/$B/Helpers/flynn" build/bridgetest/flynn
+$B/Helpers/flynn find; build/bridgetest/flynn find

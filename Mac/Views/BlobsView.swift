@@ -1,12 +1,8 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct BlobsView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.ft) private var t
-    @State private var pickFor: [Online.Signed] = []
-    @State private var savePick = false
-    @State private var scanPick = false
     private var store: BlobStore { app.blobs }
     private var spec: PhoneSpec? { app.device.snap.spec }
     private var productType: String? { app.device.snap.info?["ProductType"]?.string }
@@ -17,13 +13,16 @@ struct BlobsView: View {
             if app.device.isConnected { signingStatus; identifiers } else { Panel("Save and check blobs") { Text("Connect the iPhone to save blobs or read its signing identifiers. Finding blobs already on this Mac works without it.").font(t.font(13)).foregroundStyle(t.cDim) } }
             finder
         }
-        .fileImporter(isPresented: $savePick, allowedContentTypes: [.folder]) { result in
-            guard let folder = try? result.get() else { return }
-            Task { await store.save(pickFor, to: folder, device: app.device.snap.phone) }
-        }
-        .fileImporter(isPresented: $scanPick, allowedContentTypes: [.folder]) { result in
-            if let folder = try? result.get() { store.scan([folder]) }
-        }
+    }
+
+    // Not .fileImporter: with two on one view, SwiftUI only ever opens the last.
+    private func folder(_ prompt: String, _ message: String) -> URL? {
+        let p = NSOpenPanel(); p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true; p.prompt = prompt; p.message = message
+        return p.runModal() == .OK ? p.url : nil
+    }
+    private func save(_ releases: [Online.Signed]) {
+        guard let to = folder("Save here", "Choose a folder for the SHSH blobs.") else { return }
+        Task { await store.save(releases, to: to, device: app.device.snap.phone) }
     }
 
     // MARK: Downgrade verdict
@@ -50,12 +49,12 @@ struct BlobsView: View {
                         VStack(alignment: .leading, spacing: 1) { Text("iOS \(row.version)").font(t.font(13, .medium)).foregroundStyle(t.cText); Text(row.build).font(t.digits(11)).foregroundStyle(t.cDim) }
                         Spacer()
                         if store.saving == row.version { ProgressView().controlSize(.small) }
-                        else { Button("Save blob…") { pickFor = [row]; savePick = true }.buttonStyle(FTButton()).disabled(row.url == nil || store.saving != nil) }
+                        else { Button("Save blob…") { save([row]) }.buttonStyle(FTButton()).disabled(row.url == nil || store.saving != nil) }
                     }
                     Rectangle().fill(t.cLine).frame(height: 1).opacity(0.5)
                 }
                 if signed.filter(\.signed).count > 1 {
-                    Button("Save all signed…") { pickFor = signed.filter(\.signed); savePick = true }.buttonStyle(FTButton()).disabled(store.saving != nil)
+                    Button("Save all signed…") { save(signed.filter(\.signed)) }.buttonStyle(FTButton()).disabled(store.saving != nil)
                 }
                 Text("Saved blobs use the phone's current nonce, so they are tied to this boot unless you also have a saved generator. They are still a genuine record of Apple's signature.").font(t.font(11.5)).foregroundStyle(t.cDim).fixedSize(horizontal: false, vertical: true)
             } else {
@@ -94,7 +93,7 @@ struct BlobsView: View {
         Panel("Blobs saved on this Mac") {
             HStack { Spacer()
                 if store.scanning { ProgressView().controlSize(.small) }
-                Button("Choose a folder…") { scanPick = true }.buttonStyle(FTButton())
+                Button("Choose a folder…") { if let f = folder("Look here", "Choose a folder to search for SHSH blobs.") { store.scan([f]) } }.buttonStyle(FTButton())
                 Button("Scan usual places") { store.scan() }.buttonStyle(FTButton()).disabled(store.scanning)
             }
             if let note = store.scanNote { Text(note).font(t.font(12.5)).foregroundStyle(t.cDim) }

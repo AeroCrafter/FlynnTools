@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2
+
+- Fixed, in 0.4 to 0.5.1: Save blob and Save all signed did nothing when clicked. The window that asks for a folder never opened.
+
 ## 0.5.1
 
 - Fixed, in 0.4 and 0.5: saving an SHSH blob always failed with "A firmware link and a folder are needed."

@@ -45,16 +45,22 @@ import Observation
         catch { problem = error.localizedDescription }
     }
 
-    /// Fetches a real signing ticket from Apple for a version Apple still signs, and saves it to `folder`.
-    func save(_ release: Online.Signed, url: URL, to folder: URL, device: String?) async {
+    /// Fetches a real signing ticket from Apple for each version, and saves them to `folder`. One that fails does not stop the rest.
+    func save(_ releases: [Online.Signed], to folder: URL, device: String?) async {
         guard let device, saving == nil else { return }
-        saving = release.version; saveNote = nil; defer { saving = nil }
-        do {
-            let r = try await bridge.send("blob_save", device: device, args: [
-                "url": .string(url.absoluteString), "version": .string(release.version), "build": .string(release.build)], timeout: 120)
-            let live = r.data["liveNonce"]?.bool == true
-            saveNote = "Saved iOS \(r.data["version"]?.string ?? release.version)." + (live ? " It uses the phone's current nonce, so it is tied to this boot." : "")
-            scan([folder])
-        } catch { saveNote = error.localizedDescription }
+        saveNote = nil; defer { saving = nil }
+        var lines: [String] = [], live = false
+        for r in releases {
+            guard let url = r.url else { lines.append("iOS \(r.version): no firmware link, so not saved."); continue }
+            saving = r.version
+            do {
+                let reply = try await bridge.send("blob_save", device: device, args: ["url": .string(url), "version": .string(r.version), "build": .string(r.build), "to": .string(folder.path)], timeout: 120)
+                live = live || reply.data["liveNonce"]?.bool == true
+                lines.append("iOS \(r.version): saved.")
+            } catch { lines.append("iOS \(r.version): \(error.localizedDescription)") }
+        }
+        if live { lines.append("Saved with the phone's current nonce, so tied to this boot.") }
+        saveNote = lines.joined(separator: "\n")
+        scan([folder])
     }
 }

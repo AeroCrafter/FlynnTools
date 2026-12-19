@@ -63,7 +63,7 @@ You need a Mac with macOS 14 or later. It has only been tried on an Apple silico
 2. Open it. Apple has not checked this app, because that needs a paid developer account, so macOS blocks it the first time. Open System Settings, Privacy & Security, scroll down and choose Open Anyway.
 3. Connect the iPhone with a cable, unlock it and tap Trust.
 
-Later versions install from Settings, Updates. Each download must match its checksum and a FlynnTools signature before it is used. **Coming from 0.4 or earlier?** Those versions refuse downloads this big, so install 0.5 by hand once.
+Later versions install from Settings, Updates. Each download must match its checksum and a FlynnTools signature before it is used. **Coming from 0.4 or earlier?** Those versions refuse downloads this big, so install the latest one by hand once.
 
 ### Build it yourself
 

@@ -19,6 +19,10 @@ import CryptoKit
             for n in 1...20 { g.addTask { (try? await b.send("long", args: ["bytes": .number(Double(n * 10_000))], timeout: 20))?.data["body"]?.string?.count == (n * 10_000 + 2) / 3 * 4 } }
             for await ok in g where !ok { bad += 1 }
         }
+        let blobs = await BlobStore(), empty = FileManager.default.temporaryDirectory.appendingPathComponent("ft-noblobs")
+        await blobs.save(["1", "2", "3"].map { .init(version: $0, build: "B", signed: true, url: "https://example.com") }, to: empty, device: "x")
+        let note = await blobs.saveNote ?? ""
+        expect(note.contains("iOS 1: saved") && note.contains("iOS 2: refused") && note.contains("iOS 3: saved"), "every signed version is saved to the chosen folder, and one refusal does not stop the rest")
         await b.stop()
         // A built-in helper that never answers, or stops without a word, is given up so that the app offers the installer instead.
         expect(DeviceBridge.bundled() != nil && !DeviceBridge.bundledFailed, "the built-in helper is used while it works")

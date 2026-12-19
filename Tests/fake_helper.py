@@ -11,6 +11,12 @@ for line in sys.stdin:
         continue
     if r["cmd"] == "die":       # a helper that macOS refuses
         sys.exit(1)
+    if r["cmd"] == "blob_save":  # the same demands as the real one
+        a = r["args"]
+        ok = a.get("url", "").startswith("https://") and a.get("to", "").startswith("/") and a["version"] != "2"
+        sys.stdout.write(json.dumps({"id": r["id"], "ok": ok, "kind": "refused", "error": "refused", "data": {"liveNonce": True}}) + "\n")
+        sys.stdout.flush()
+        continue
     body = base64.b64encode(random.Random(r["id"]).randbytes(int(r["args"]["bytes"]))).decode()
     sys.stdout.write(json.dumps({"id": r["id"], "ok": True, "ms": 1, "data": {"body": body, "sha256": hashlib.sha256(body.encode()).hexdigest()}}) + "\n")
     sys.stdout.flush()

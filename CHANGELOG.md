@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1
+
+- Fixed, in 0.4 and 0.5: saving an SHSH blob always failed with "A firmware link and a folder are needed."
+- SHSH Blobs can save every version Apple still signs in one go, and says how each one went.
+
 ## 0.5
 
 A redesign. Everything is reached from a bar of hubs along the top: Device, Apps, Files, Backup, Firmware, Diagnostics, Repair, Logs, Models, Guides and Toolbox.

@@ -7,6 +7,7 @@ import CryptoKit
     nonisolated(unsafe) static var failures = 0
     static func expect(_ ok: Bool, _ what: String) { print(ok ? "  ok   " : "FAIL   ", what); if !ok { failures += 1 } }
     static func main() async throws {
+        guard let own = DeviceBridge.bundled(), own.path.contains("/Bridge.app/Contents/Resources/python/") else { print("FAIL    the app does not find the helper inside it: \(DeviceBridge.bundled()?.path ?? "none")"); exit(1) }
         let b = DeviceBridge(); var bad = 0
         for _ in 0..<40 {
             guard let r = try? await b.send("long", args: ["bytes": .number(1_500_000)], timeout: 20), let s = r.data["body"]?.string else { bad += 1; continue }

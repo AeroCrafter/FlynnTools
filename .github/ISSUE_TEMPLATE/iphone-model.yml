@@ -6,6 +6,7 @@ body:
     id: report
     attributes:
       label: Result of `flynn report`
+      description: "With the iPhone connected, run /Applications/FlynnTools.app/Contents/Helpers/flynn report in Terminal. It leaves out the phone's name and serial number."
       render: text
     validations: { required: true }
   - type: input

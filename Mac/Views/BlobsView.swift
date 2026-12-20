@@ -56,7 +56,7 @@ struct BlobsView: View {
                 if signed.filter(\.signed).count > 1 {
                     Button("Save all signed…") { save(signed.filter(\.signed)) }.buttonStyle(FTButton()).disabled(store.saving != nil)
                 }
-                Text("Saved blobs use the phone's current nonce, so they are tied to this boot unless you also have a saved generator. They are still a genuine record of Apple's signature.").font(t.font(11.5)).foregroundStyle(t.cDim).fixedSize(horizontal: false, vertical: true)
+                Text("Saved blobs use the phone's current nonce, so they are tied to this boot unless you also have a saved generator. They are still a genuine record of Apple's signature. They hold the main (AP) ticket only. From iOS 16 a restore also needs a Cryptex1 ticket, and the iPhone refuses to give out the code needed to save one.").font(t.font(11.5)).foregroundStyle(t.cDim).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("Press Check to ask Apple which versions it still signs for \(spec?.name ?? "this iPhone").").font(t.font(12.5)).foregroundStyle(t.cDim)
             }

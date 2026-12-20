@@ -1,5 +1,9 @@
 # Changelog
 
+## Not released yet
+
+- The SHSH Blobs page says that blobs hold the AP ticket only, without the Cryptex1 ticket that iOS 16 and later also need.
+
 ## 0.5.2
 
 - Fixed, in 0.4 to 0.5.1: Save blob and Save all signed did nothing when clicked. The window that asks for a folder never opened.

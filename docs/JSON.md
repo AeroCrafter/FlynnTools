@@ -1,5 +1,24 @@
 # JSON output
 
+Only `check`, `battery` and `info` accept `--json`. Other commands reject it with exit code 64.
+The two reading commands print one versioned object. Missing readings are omitted.
+Zero and `false` are real readings. Neither object includes the device name, serial number or IMEI.
+
+## Battery
+
+`flynn battery --json` reports numbers in `percent`, `cycles`, `celsius`, `volts`, `milliamps`,
+`designCapacityMAh`, `nominalCapacityMAh` and `estimatedHealthPercent`.
+`charging` and `externalPower` are booleans. An unplugged phone at zero charge might return
+`{"version":1,"percent":0,"charging":false,"externalPower":false}`.
+
+## Device information
+
+`flynn info --json` reports `model`, `productType`, `system`, `build` and `architecture` as strings,
+plus `capacityBytes` and `availableBytes` as numbers. For example, to read the iOS version,
+run `flynn info --json | jq -r '.system // "unknown"'`.
+
+## Check results
+
 `flynn check --json` prints one object. Nothing in it identifies the phone.
 
 ```json

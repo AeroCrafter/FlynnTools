@@ -7,6 +7,14 @@ import sys
 
 for line in sys.stdin:
     r = json.loads(line)
+    if r["cmd"] in ("info", "storage", "battery", "management"):
+        data = {
+            "info": {"ProductVersion": "17.5", "DeviceName": "PRIVATE", "SerialNumber": "PRIVATE", "IMEI": "PRIVATE"},
+            "battery": {"CurrentCapacity": 0, "IsCharging": False, "Serial": "PRIVATE"},
+            "storage": {"TotalDiskCapacity": 10000},
+        }.get(r["cmd"], {})
+        print(json.dumps({"id": r["id"], "ok": True, "device": "PRIVATE", "data": data}), flush=True)
+        continue
     if r["cmd"] == "hang":      # a helper that macOS is holding back
         continue
     if r["cmd"] == "die":       # a helper that macOS refuses

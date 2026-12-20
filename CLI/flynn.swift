@@ -4,8 +4,8 @@ import Foundation
 @main enum Flynn {
     static let help = """
     flynn check [--json]   Run every automatic check on the connected iPhone
-    flynn battery          Show battery readings
-    flynn info             Show model, software and storage
+    flynn battery [--json] Show battery readings
+    flynn info [--json]    Show model, software and storage
     flynn report           Print a report for adding your model to FlynnTools
     flynn panics           Explain each time the iPhone restarted by itself
     flynn apps             List installed apps as a spreadsheet (CSV)
@@ -30,6 +30,9 @@ import Foundation
     static func main() async {
         var args = Array(CommandLine.arguments.dropFirst()); let json = args.contains("--json"); args.removeAll { $0 == "--json" }
         let command = args.first ?? "help"
+        if json && !["check", "battery", "info"].contains(command) {
+            fail("--json is available for check, battery and info only.", 64)
+        }
         let rest = Array(args.dropFirst()), wants = ["models": 0...1, "compare": 2...2, "jailbreak": 2...2, "firmware": 1...1, "photos": 1...1]
         guard ["check", "battery", "info", "report", "panics", "apps", "photos", "watch", "signs", "models", "compare", "jailbreak", "firmware", "setup", "help", "--help", "-h"].contains(command), (wants[command] ?? 0...0).contains(rest.count) else { fail("Unknown command, or the wrong number of words after it.\n\n" + help, 64) }
         if command.hasSuffix("help") || command == "-h" { print(help); return }
@@ -41,6 +44,8 @@ import Foundation
             await bridge.stop()
             switch command {
             case "check": exit(await check(s, json: json))
+            case "battery" where json: printJSON(BatteryOutput(s))
+            case "info" where json: printJSON(InfoOutput(s))
             case "battery": show(s, ["Battery", "Charging"])
             case "info": show(s, ["Identity", "Software", "Processor", "Storage", "Cellular"])
             default: report(s) }
@@ -142,6 +147,34 @@ import Foundation
             if s.companion?["lines"] == nil { print("Run the check in FlynnTools on the iPhone to test its screen, cameras and sound.") }
         }
         return concerns == 0 ? 0 : 1
+    }
+    // Keep the machine-readable fields explicit. A snapshot can also contain device identifiers.
+    struct BatteryOutput: Encodable {
+        let version = 1
+        let percent, celsius, volts, milliamps, designCapacityMAh, nominalCapacityMAh, estimatedHealthPercent: Double?
+        let cycles: Int?
+        let charging, externalPower: Bool?
+        init(_ s: Snapshot) {
+            percent = s.percent; celsius = s.celsius; volts = s.volts; milliamps = s.milliamps
+            designCapacityMAh = s.designCapacity; nominalCapacityMAh = s.nominalCapacity; estimatedHealthPercent = s.healthEstimate
+            cycles = s.cycles; charging = s.charging; externalPower = s.external
+        }
+    }
+    struct InfoOutput: Encodable {
+        let version = 1
+        let model, productType, system, build, architecture: String?
+        let capacityBytes, availableBytes: Double?
+        init(_ s: Snapshot) {
+            model = s.modelName; productType = s.info?["ProductType"]?.string
+            system = s.info?["ProductVersion"]?.string; build = s.info?["BuildVersion"]?.string
+            architecture = s.info?["CPUArchitecture"]?.string
+            capacityBytes = s.storage?["TotalDiskCapacity"]?.double; availableBytes = s.storage?["TotalDataAvailable"]?.double
+        }
+    }
+    static func printJSON(_ value: some Encodable) {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(value) else { fail("The readings could not be written.", 2) }
+        print(String(decoding: data, as: UTF8.self))
     }
     static func show(_ s: Snapshot, _ groups: [String]) {
         for r in s.readings where groups.contains(r.group) { print("\(r.label.padding(toLength: 20, withPad: " ", startingAt: 0))\(r.value ?? "not supplied")") }

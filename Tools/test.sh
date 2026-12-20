@@ -18,3 +18,5 @@ $B/MacOS/BridgeTests
 # `flynn` runs from Helpers, and often through a link, and has to find the same helper.
 mkdir -p $B/Helpers; cp $B/MacOS/BridgeTests $B/Helpers/flynn; ln -sf "$PWD/$B/Helpers/flynn" build/bridgetest/flynn
 $B/Helpers/flynn find; build/bridgetest/flynn find
+swiftc $FT_FLAGS $core CLI/flynn.swift -o $B/Helpers/flynn
+python3 -B Tests/cli_json.py $B/Helpers/flynn
